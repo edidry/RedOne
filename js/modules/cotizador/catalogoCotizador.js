@@ -78,9 +78,19 @@ export const SERVICIOS_OTROS_EQUIPOS = [
 ];
 
 function redondearMXN(valor) {
+  if (valor === null || valor === undefined || valor === '') return 0;
   const num = Number(valor);
   if (!Number.isFinite(num) || num <= 0) return 0;
   return Math.round(num * 100) / 100;
+}
+
+export function obtenerTarifasServicioPorCategoria(cfg) {
+  const customRates = cfg?.catalogs?.categoryLaborRates || {};
+  return {
+    LAPTOPS_PC: redondearMXN(customRates.LAPTOPS_PC ?? 350),
+    IMPRESORAS: redondearMXN(customRates.IMPRESORAS ?? 250),
+    OTROS: redondearMXN(customRates.OTROS ?? 250)
+  };
 }
 
 /**

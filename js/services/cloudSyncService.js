@@ -6,8 +6,8 @@
  * - Conecta RedOne (offline-first en IndexedDB / localStorage) con la Web App
  *   de Google Apps Script para persistir datos en Google Sheets y archivos
  *   (fotos de equipos, inventario, QR y tickets) en Google Drive.
- * - Auto-sincroniza al instante en eventos clave (órdenes y ventas) y deja el
- *   inventario en modo manual desde Configuración.
+ * - Auto-sincroniza al instante en eventos clave (órdenes, ventas y cambios
+ *   de tiendas aliadas) y deja el inventario en modo manual desde Configuración.
  * - Marca limpia: RedOne · Moneda: Pesos Mexicanos ($0.00 MXN).
  */
 
@@ -27,7 +27,8 @@ const SYNC_STORES = [
 
 const AUTO_SYNC_STORES = new Set([
   STORES.ORDERS,
-  STORES.SALES
+  STORES.SALES,
+  STORES.BRANCHES
 ]);
 
 function getCloudSettings() {
@@ -62,6 +63,11 @@ class CloudSyncService {
       isSyncing: this.isSyncing,
       online: typeof navigator !== 'undefined' ? Boolean(navigator.onLine) : true
     };
+  }
+
+  isEnabled() {
+    const status = this.getStatus();
+    return Boolean(status.enabled && status.appsScriptUrl);
   }
 
   shouldAutoSync(storeName, forceSync = false) {
@@ -106,10 +112,6 @@ class CloudSyncService {
     return data;
   }
 
-  /**
-   * Sube una imagen, ticket o QR en Base64 / DataURL a Google Drive
-   * vía Apps Script y devuelve los enlaces del archivo creado.
-   */
   async uploadFile({
     category = 'general',
     fileName = '',
@@ -153,14 +155,48 @@ class CloudSyncService {
     return data.file;
   }
 
-  /**
-   * Guarda un registro localmente y, si aplica auto-sincronización para el
-   * almacén (p. ej. órdenes o ventas) y hay conexión, lo envía de inmediato.
-   * El inventario permanece local hasta sincronizar manualmente desde Configuración.
-   */
   async saveAndSyncItem(storeName, item, { forceSync = false } = {}) {
-    const savedLocal = await storageAdapter.saveItem(storeName, item);
     const status = this.getStatus();
+
+    if (storeName === STORES.BRANCHES) {
+      const cfg = storageAdapter.getConfig() || {};
+      const branches = Array.isArray(cfg.branches) ? [...cfg.branches] : [];
+      const record = {
+        ...item,
+        id: item?.id || `b2b_${Date.now()}`,
+        updatedAt: new Date().toISOString()
+      };
+      const idx = branches.findIndex((b) => b.id === record.id);
+      if (idx >= 0) branches[idx] = record;
+      else branches.push(record);
+      storageAdapter.saveConfig({ branches });
+
+      if (!this.shouldAutoSync(storeName, forceSync) || !status.enabled || !status.appsScriptUrl || !status.online) {
+        return { record, synced: false, queued: true };
+      }
+
+      try {
+        const res = await fetch(status.appsScriptUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({
+            action: 'upsertItem',
+            store: storeName,
+            item: record
+          })
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data && data.ok === true) {
+            return { record, synced: true, queued: false };
+          }
+        }
+      } catch (_err) {}
+
+      return { record, synced: false, queued: true };
+    }
+
+    const savedLocal = await storageAdapter.saveItem(storeName, item);
 
     if (!this.shouldAutoSync(storeName, forceSync)) {
       return { record: savedLocal, synced: false, queued: true, manualOnly: true };
@@ -198,13 +234,41 @@ class CloudSyncService {
     return { record: savedLocal, synced: false, queued: true };
   }
 
-  /**
-   * Elimina un registro localmente y, si aplica auto-sincronización (p. ej.
-   * eliminar una orden o venta), envía la eliminación a Google Sheets.
-   */
   async deleteAndSyncItem(storeName, id, { forceSync = false } = {}) {
-    const deletedLocal = await storageAdapter.deleteItem(storeName, id);
     const status = this.getStatus();
+
+    if (storeName === STORES.BRANCHES) {
+      const cfg = storageAdapter.getConfig() || {};
+      const branches = Array.isArray(cfg.branches) ? cfg.branches : [];
+      const filtered = branches.filter((b) => b.id !== id);
+      storageAdapter.saveConfig({ branches: filtered });
+
+      if (!this.shouldAutoSync(storeName, forceSync) || !status.enabled || !status.appsScriptUrl || !status.online) {
+        return { deleted: true, synced: false, queued: true };
+      }
+
+      try {
+        const res = await fetch(status.appsScriptUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({
+            action: 'deleteItem',
+            store: storeName,
+            id
+          })
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data && data.ok === true) {
+            return { deleted: true, synced: true, queued: false };
+          }
+        }
+      } catch (_err) {}
+
+      return { deleted: true, synced: false, queued: true };
+    }
+
+    const deletedLocal = await storageAdapter.deleteItem(storeName, id);
 
     if (!deletedLocal) {
       return { deleted: false, synced: false };
@@ -244,18 +308,17 @@ class CloudSyncService {
     return { deleted: true, synced: false, queued: true };
   }
 
-  /**
-   * Descarga datos remotos desde Google Sheets para fusionarlos con la base local
-   * sin pisar cambios locales pendientes ni registros más recientes.
-   */
-  async pullRemoteChanges() {
-    const { appsScriptUrl } = getCloudSettings();
-    if (!appsScriptUrl) {
+  async pullRemoteChanges({ force = false } = {}) {
+    const settings = getCloudSettings();
+    if (!settings.appsScriptUrl) {
       throw new Error('No se ha configurado la URL de Google Apps Script.');
     }
+    if (!force && !settings.enabled) {
+      return { importedCount: 0, skipped: true };
+    }
 
-    const sep = appsScriptUrl.includes('?') ? '&' : '?';
-    const url = `${appsScriptUrl}${sep}action=pullAll&_t=${Date.now()}`;
+    const sep = settings.appsScriptUrl.includes('?') ? '&' : '?';
+    const url = `${settings.appsScriptUrl}${sep}action=pullAll&_t=${Date.now()}`;
     const res = await fetch(url, { method: 'GET', cache: 'no-store' });
 
     if (!res.ok) {
@@ -306,23 +369,41 @@ class CloudSyncService {
       }
     }
 
-    if (Array.isArray(data.branches) && data.branches.length > 0) {
+    const remoteBranches = Array.isArray(data.branches)
+      ? data.branches
+      : Array.isArray(remoteCollections[STORES.BRANCHES])
+        ? remoteCollections[STORES.BRANCHES]
+        : null;
+
+    if (remoteBranches && remoteBranches.length > 0) {
       const currentCfg = storageAdapter.getConfig() || {};
       const localBranches = Array.isArray(currentCfg.branches) ? currentCfg.branches : [];
-      if (localBranches.length === 0) {
-        storageAdapter.saveConfig({ branches: data.branches });
+      const mergedMap = new Map(localBranches.map((b) => [String(b.id), b]));
+
+      for (const remBranch of remoteBranches) {
+        if (!remBranch || !remBranch.id) continue;
+        const localBranch = mergedMap.get(String(remBranch.id));
+        const remTs = parseTimestamp(remBranch.updatedAt);
+        const locTs = parseTimestamp(localBranch?.updatedAt);
+        if (!localBranch || remTs >= locTs) {
+          mergedMap.set(String(remBranch.id), {
+            ...localBranch,
+            ...remBranch,
+            activa: remBranch.activa !== false && String(remBranch.activa).toUpperCase() !== 'FALSE'
+          });
+        }
       }
+
+      storageAdapter.saveConfig({ branches: Array.from(mergedMap.values()) });
     }
 
     return { importedCount, pulledAt: data.pulledAt || new Date().toISOString() };
   }
 
-  /**
-   * Sincronización completa bidireccional:
-   * 1. Sube registros locales pendientes (o todo el catálogo si forceFull = true) a Google Sheets.
-   * 2. Descarga y fusiona cambios remotos.
-   * 3. Actualiza lastSyncAt en la configuración.
-   */
+  async pullFromCloud(opts = {}) {
+    return this.pullRemoteChanges(opts);
+  }
+
   async syncAll({ forceFull = false } = {}) {
     if (this.isSyncing) {
       return { ok: false, message: 'Ya hay una sincronización en curso.' };
@@ -376,7 +457,6 @@ class CloudSyncService {
         throw new Error(pushResult?.error || 'Error en la respuesta de sincronización.');
       }
 
-      // Marcar registros enviados como sincronizados
       for (const storeName of Object.keys(collectionsToPush)) {
         for (const item of collectionsToPush[storeName]) {
           await storageAdapter.saveItem(storeName, {
@@ -386,7 +466,7 @@ class CloudSyncService {
         }
       }
 
-      const pullResult = await this.pullRemoteChanges();
+      const pullResult = await this.pullRemoteChanges({ force: true });
       const nowIso = new Date().toISOString();
       this.configure({ lastSyncAt: nowIso });
 

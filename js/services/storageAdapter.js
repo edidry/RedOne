@@ -14,7 +14,7 @@
  */
 
 const DB_NAME = 'RedOneDB';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const CONFIG_STORAGE_KEY = 'redone_config_v5';
 const FALLBACK_PREFIX = 'redone_store_v5_';
 
@@ -25,7 +25,8 @@ export const STORES = {
   SALES: 'sales',
   CASH_MOVEMENTS: 'cash_movements',
   STREAMING_ACCOUNTS: 'streaming_accounts',
-  EMPLOYEES: 'employees'
+  EMPLOYEES: 'employees',
+  BRANCHES: 'branches'
 };
 
 export const THEME_CATALOG = [
@@ -140,8 +141,8 @@ export const DEFAULT_CONFIG = {
   },
   branches: [
     {
-      id: 'suc_ishop_1',
-      nombre: 'iShop 1',
+      id: 'suc_ixmicel_1',
+      nombre: 'Ixmicel 1',
       pin: '1111',
       contacto: '',
       whatsapp: '',
@@ -151,8 +152,8 @@ export const DEFAULT_CONFIG = {
       activa: true
     },
     {
-      id: 'suc_ishop_2',
-      nombre: 'iShop 2',
+      id: 'suc_ixmicel_2',
+      nombre: 'Ixmicel 2',
       pin: '2222',
       contacto: '',
       whatsapp: '',
@@ -162,35 +163,13 @@ export const DEFAULT_CONFIG = {
       activa: true
     },
     {
-      id: 'suc_ixmicel_1',
-      nombre: 'Ixmicel Local 1',
+      id: 'suc_ixmicell_3',
+      nombre: 'IxmiCell 3',
       pin: '3333',
       contacto: '',
       whatsapp: '',
       themeId: 'emerald_green',
       accentColor: '#10B981',
-      descuentoDefault: 15,
-      activa: true
-    },
-    {
-      id: 'suc_ixmicel_2',
-      nombre: 'Ixmicel Local 2',
-      pin: '4444',
-      contacto: '',
-      whatsapp: '',
-      themeId: 'amber_orange',
-      accentColor: '#F59E0B',
-      descuentoDefault: 15,
-      activa: true
-    },
-    {
-      id: 'suc_smartcell',
-      nombre: 'SmartCell',
-      pin: '5555',
-      contacto: '',
-      whatsapp: '',
-      themeId: 'amethyst_purple',
-      accentColor: '#8B5CF6',
       descuentoDefault: 15,
       activa: true
     }
@@ -266,8 +245,8 @@ class StorageAdapter {
       if (!raw) return deepMerge({}, DEFAULT_CONFIG);
       const parsed = JSON.parse(raw);
       const merged = deepMerge(DEFAULT_CONFIG, parsed);
-      if (Array.isArray(merged.branches)) {
-        merged.branches = merged.branches.map((b, idx) => {
+      if (parsed && Array.isArray(parsed.branches)) {
+        merged.branches = parsed.branches.map((b, idx) => {
           const fallbackPreset = THEME_CATALOG[idx % THEME_CATALOG.length] || THEME_CATALOG[0];
           const chosenPreset = b?.themeId ? getThemePresetById(b.themeId) : fallbackPreset;
           return {
@@ -291,7 +270,11 @@ class StorageAdapter {
   }
 
   saveConfig(partialOrFullConfig) {
-    this.config = deepMerge(this.config, partialOrFullConfig);
+    const nextConfig = deepMerge(this.config, partialOrFullConfig);
+    if (partialOrFullConfig && Array.isArray(partialOrFullConfig.branches)) {
+      nextConfig.branches = [...partialOrFullConfig.branches];
+    }
+    this.config = nextConfig;
     try {
       localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(this.config));
     } catch (err) {

@@ -6,6 +6,7 @@
  * - Ruta SPA: #configuracion (acceso exclusivo para ADMIN).
  * - Secciones desplegables / contraíbles (acordeones) con título y descripción
  *   breve para evitar el scroll largo en móvil.
+ * - Sincronización Nube con Google Sheets + Google Drive vía cloudSyncService.
  * - Selector independiente de Base Visual (Negro Carbono / Blanco Puro /
  *   Gris Pizarra / Crema Arena) separado del Color de Acento de Tema.
  * - Catálogo de temas y colores asignables por rol (ADMIN, TECNICO, MOSTRADOR),
@@ -22,6 +23,10 @@ import {
   THEME_CATALOG,
   getThemePresetById
 } from '../../services/storageAdapter.js';
+import {
+  cloudSyncService,
+  DEFAULT_APPS_SCRIPT_URL
+} from '../../services/cloudSyncService.js';
 import { isAdmin, isCounterModeActive } from '../../core/permissions.js';
 import { formatMXN, roundMXN } from '../../utils/money.js';
 
@@ -396,6 +401,7 @@ function getNormalizedConfig() {
   const delivery = raw.delivery || raw.tiempos || {};
   const whatsapp = raw.whatsapp || {};
   const theme = raw.theme || {};
+  const cloudSync = raw.cloudSync || {};
   const surface = getCurrentSurfaceId(raw);
 
   const branches =
@@ -537,6 +543,12 @@ function getNormalizedConfig() {
       receiptTemplate:
         whatsapp.receiptTemplate ||
         'Hola {cliente}, registramos tu orden *{folio}* en *RedOne* por *{equipo}*. Anticipo: *{anticipo}* MXN · Saldo: *{saldo}* MXN.'
+    },
+    cloudSync: {
+      enabled: cloudSync.enabled !== undefined ? Boolean(cloudSync.enabled) : true,
+      appsScriptUrl: String(cloudSync.appsScriptUrl || DEFAULT_APPS_SCRIPT_URL).trim(),
+      googleDriveFolderId: String(cloudSync.googleDriveFolderId || '').trim(),
+      lastSyncAt: cloudSync.lastSyncAt || null
     }
   };
 }
@@ -596,8 +608,10 @@ export async function renderConfiguracionView(container, session = {}) {
   }
 
   const uiState = {
-    openSections: new Set(['temas', 'tiendas']),
-    editingBranchIdx: null
+    openSections: new Set(['nube', 'temas', 'tiendas']),
+    editingBranchIdx: null,
+    syncBusy: false,
+    lastSyncMessage: ''
   };
 
   async function paint() {
@@ -637,6 +651,90 @@ export async function renderConfiguracionView(container, session = {}) {
         </article>
       `;
     };
+
+    // 0. Cuerpo: Sincronización Nube (Google Sheets + Google Drive)
+    const lastSyncLabel = cfg.cloudSync.lastSyncAt
+      ? new Date(cfg.cloudSync.lastSyncAt).toLocaleString('es-MX')
+      : 'Sin sincronizar aún';
+
+    const cloudSyncBodyHtml = `
+      <div class="cfg-form-grid cols-2">
+        <div class="form-group">
+          <label for="cfg-cloud-url" class="form-label"><span>URL Web App Google Apps Script (/exec)</span></label>
+          <input
+            type="url"
+            id="cfg-cloud-url"
+            class="form-input form-input-mono"
+            value="${escapeHtml(cfg.cloudSync.appsScriptUrl)}"
+            placeholder="https://script.google.com/macros/s/.../exec"
+          />
+        </div>
+
+        <div class="form-group">
+          <label for="cfg-cloud-folder" class="form-label"><span>ID Carpeta Raíz Google Drive (opcional)</span></label>
+          <input
+            type="text"
+            id="cfg-cloud-folder"
+            class="form-input form-input-mono"
+            value="${escapeHtml(cfg.cloudSync.googleDriveFolderId)}"
+            placeholder="ID de carpeta en Google Drive"
+          />
+        </div>
+      </div>
+
+      <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:0.65rem;">
+        <label style="display:inline-flex;align-items:center;gap:0.45rem;font-size:0.78rem;font-weight:700;color:var(--text-primary);cursor:pointer;">
+          <input
+            type="checkbox"
+            id="cfg-cloud-enabled"
+            ${cfg.cloudSync.enabled ? 'checked' : ''}
+          />
+          <span>Activar sincronización en la nube (Google Sheets + Drive)</span>
+        </label>
+
+        <div class="cfg-sub" style="margin:0;">
+          Última sincronización: <strong class="font-mono">${escapeHtml(lastSyncLabel)}</strong>
+        </div>
+      </div>
+
+      <div style="display:flex;flex-wrap:wrap;gap:0.5rem;">
+        <button
+          type="button"
+          id="cfg-btn-cloud-ping"
+          class="btn btn-secondary btn-sm"
+          ${uiState.syncBusy ? 'disabled' : ''}
+        >
+          <i class="fa-solid fa-plug" aria-hidden="true"></i>
+          <span>Probar Conexión</span>
+        </button>
+
+        <button
+          type="button"
+          id="cfg-btn-cloud-sync"
+          class="btn btn-primary btn-sm"
+          ${uiState.syncBusy ? 'disabled' : ''}
+        >
+          <i class="fa-solid fa-cloud-arrow-up" aria-hidden="true"></i>
+          <span>${uiState.syncBusy ? 'Sincronizando...' : 'Sincronizar Pendientes'}</span>
+        </button>
+
+        <button
+          type="button"
+          id="cfg-btn-cloud-full"
+          class="btn btn-secondary btn-sm"
+          ${uiState.syncBusy ? 'disabled' : ''}
+        >
+          <i class="fa-solid fa-database" aria-hidden="true"></i>
+          <span>Subir Todo (Inventario, Órdenes, Tiendas)</span>
+        </button>
+      </div>
+
+      ${
+        uiState.lastSyncMessage
+          ? `<div class="rounded-lg border px-3 py-2 text-xs font-mono" style="background:var(--bg-input);border-color:var(--border-subtle);color:var(--text-secondary);">${escapeHtml(uiState.lastSyncMessage)}</div>`
+          : ''
+      }
+    `;
 
     // 1. Cuerpo: Tiendas Aliadas / Sucursales B2B
     const branchesBodyHtml = `
@@ -766,7 +864,6 @@ export async function renderConfiguracionView(container, session = {}) {
     // 2. Cuerpo: Base Visual (Blanco / Negro / Pizarra / Crema) + Catálogo de Temas y Colores
     const themesBodyHtml = `
       <div class="space-y-4">
-        <!-- Selector independiente de Base Visual / Fondo de Interfaz -->
         <div class="rounded-xl border p-3.5 space-y-2.5" style="background:var(--bg-input);border-color:var(--border-subtle);">
           <div>
             <div class="text-xs font-extrabold text-white">
@@ -812,7 +909,6 @@ export async function renderConfiguracionView(container, session = {}) {
           </div>
         </div>
 
-        <!-- Selector de Colores de Acento y Temas -->
         <div>
           <span class="form-label">Color de Acento y Bordes para tu Panel Administrador</span>
           <div class="cfg-swatch-grid">
@@ -1085,6 +1181,15 @@ export async function renderConfiguracionView(container, session = {}) {
 
         <form id="cfg-main-form" class="cfg-stack">
           ${renderAccordionSection({
+            id: 'nube',
+            icon: 'fa-cloud-arrow-up',
+            title: 'Sincronización Nube (Google Sheets + Google Drive)',
+            description: 'Conecta tu Web App de Apps Script para sincronizar inventario, órdenes, caja y archivos en Drive.',
+            badgeText: cfg.cloudSync.enabled ? 'Activa' : 'Pausada',
+            bodyHtml: cloudSyncBodyHtml
+          })}
+
+          ${renderAccordionSection({
             id: 'temas',
             icon: 'fa-palette',
             title: 'Apariencia Base (Blanco / Negro) y Colores de Tema',
@@ -1134,7 +1239,6 @@ export async function renderConfiguracionView(container, session = {}) {
             bodyHtml: whatsappBodyHtml
           })}
 
-          <!-- Pie Natural sin Sticky Flotante -->
           <div class="cfg-footer-actions">
             <div style="display:flex;flex-wrap:wrap;gap:0.5rem;">
               <button type="button" id="cfg-btn-export-json" class="btn btn-secondary btn-sm">
@@ -1168,6 +1272,10 @@ export async function renderConfiguracionView(container, session = {}) {
     const customHex = container.querySelector('#cfg-theme-custom-hex')?.value || current.theme.accentColor;
     const surface = getCurrentSurfaceId(current);
 
+    const cloudUrlInput = container.querySelector('#cfg-cloud-url');
+    const cloudFolderInput = container.querySelector('#cfg-cloud-folder');
+    const cloudEnabledInput = container.querySelector('#cfg-cloud-enabled');
+
     const updatedEmployeeThemes = { ...(current.theme.employeeThemes || {}) };
     container.querySelectorAll('[data-emp-theme-select]').forEach((sel) => {
       const empId = sel.getAttribute('data-emp-theme-select');
@@ -1182,6 +1290,16 @@ export async function renderConfiguracionView(container, session = {}) {
     return {
       ...current,
       surfaceTheme: surface,
+      cloudSync: {
+        ...current.cloudSync,
+        enabled: cloudEnabledInput ? Boolean(cloudEnabledInput.checked) : current.cloudSync.enabled,
+        appsScriptUrl: cloudUrlInput
+          ? String(cloudUrlInput.value || '').trim()
+          : current.cloudSync.appsScriptUrl,
+        googleDriveFolderId: cloudFolderInput
+          ? String(cloudFolderInput.value || '').trim()
+          : current.cloudSync.googleDriveFolderId
+      },
       workshop: {
         ...current.workshop,
         nombre: String(container.querySelector('#cfg-ws-name')?.value || 'RedOne').trim() || 'RedOne',
@@ -1239,8 +1357,13 @@ export async function renderConfiguracionView(container, session = {}) {
     };
   }
 
+  function persistCloudSettingsFromDom() {
+    const draft = collectDraftFromDom();
+    storageAdapter.saveConfig(draft);
+    return cloudSyncService.configure(draft.cloudSync);
+  }
+
   function bindEvents() {
-    // Acordeones individuales
     container.querySelectorAll('[data-acc-toggle]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const secId = btn.getAttribute('data-acc-toggle');
@@ -1257,9 +1380,8 @@ export async function renderConfiguracionView(container, session = {}) {
       });
     });
 
-    // Desplegar / Contraer todo
     container.querySelector('#cfg-btn-expand-all')?.addEventListener('click', () => {
-      ['temas', 'tiendas', 'taller', 'tarifas', 'garantias', 'whatsapp'].forEach((id) =>
+      ['nube', 'temas', 'tiendas', 'taller', 'tarifas', 'garantias', 'whatsapp'].forEach((id) =>
         uiState.openSections.add(id)
       );
       paint();
@@ -1270,7 +1392,70 @@ export async function renderConfiguracionView(container, session = {}) {
       paint();
     });
 
-    // Selección de Base Visual (Blanco / Negro / Gris Pizarra / Crema)
+    // Sincronización Nube: Probar conexión
+    container.querySelector('#cfg-btn-cloud-ping')?.addEventListener('click', async () => {
+      persistCloudSettingsFromDom();
+      uiState.syncBusy = true;
+      await paint();
+      try {
+        const res = await cloudSyncService.ping();
+        uiState.lastSyncMessage = `Conexión OK con ${res.app || 'RedOne'} (${res.currency || 'MXN'}).`;
+        notifyRedOne('Conexión exitosa con Google Apps Script.', 'success');
+      } catch (err) {
+        uiState.lastSyncMessage = `Error de conexión: ${err?.message || err}`;
+        notifyRedOne(uiState.lastSyncMessage, 'warning');
+      } finally {
+        uiState.syncBusy = false;
+        await paint();
+      }
+    });
+
+    // Sincronización Nube: Sincronizar pendientes
+    container.querySelector('#cfg-btn-cloud-sync')?.addEventListener('click', async () => {
+      persistCloudSettingsFromDom();
+      uiState.syncBusy = true;
+      await paint();
+      try {
+        const res = await cloudSyncService.syncAll({ forceFull: false });
+        if (res.ok) {
+          uiState.lastSyncMessage = `Sincronizado: ${res.pushedItems} enviados, ${res.importedCount} recibidos desde Google Sheets.`;
+          notifyRedOne('Sincronización con Google Sheets completada.', 'success');
+        } else {
+          uiState.lastSyncMessage = res.message || 'No se pudo sincronizar.';
+          notifyRedOne(uiState.lastSyncMessage, 'warning');
+        }
+      } catch (err) {
+        uiState.lastSyncMessage = `Error al sincronizar: ${err?.message || err}`;
+        notifyRedOne(uiState.lastSyncMessage, 'warning');
+      } finally {
+        uiState.syncBusy = false;
+        await paint();
+      }
+    });
+
+    // Sincronización Nube: Subir todo el catálogo (incluyendo inventario y tiendas)
+    container.querySelector('#cfg-btn-cloud-full')?.addEventListener('click', async () => {
+      persistCloudSettingsFromDom();
+      uiState.syncBusy = true;
+      await paint();
+      try {
+        const res = await cloudSyncService.syncAll({ forceFull: true });
+        if (res.ok) {
+          uiState.lastSyncMessage = `Carga completa: ${res.pushedItems} registros enviados a Google Sheets, ${res.importedCount} fusionados.`;
+          notifyRedOne('Catálogo completo enviado a Google Sheets.', 'success');
+        } else {
+          uiState.lastSyncMessage = res.message || 'No se pudo completar la carga.';
+          notifyRedOne(uiState.lastSyncMessage, 'warning');
+        }
+      } catch (err) {
+        uiState.lastSyncMessage = `Error en carga completa: ${err?.message || err}`;
+        notifyRedOne(uiState.lastSyncMessage, 'warning');
+      } finally {
+        uiState.syncBusy = false;
+        await paint();
+      }
+    });
+
     container.querySelectorAll('[data-select-surface]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const surfaceId = btn.getAttribute('data-select-surface') || 'dark';
@@ -1285,7 +1470,6 @@ export async function renderConfiguracionView(container, session = {}) {
       });
     });
 
-    // Selección rápida de tema del catálogo para Admin
     container.querySelectorAll('[data-select-admin-theme]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const themeId = btn.getAttribute('data-select-admin-theme');
@@ -1301,7 +1485,6 @@ export async function renderConfiguracionView(container, session = {}) {
       });
     });
 
-    // Selector de color personalizado
     container.querySelector('#cfg-theme-custom-hex')?.addEventListener('change', (e) => {
       const hex = e.target.value;
       const draft = collectDraftFromDom();
@@ -1312,7 +1495,6 @@ export async function renderConfiguracionView(container, session = {}) {
       paint();
     });
 
-    // Alta de nueva tienda aliada B2B con PIN y Tema
     container.querySelector('#cfg-btn-add-branch')?.addEventListener('click', async () => {
       const nombre = String(container.querySelector('#cfg-new-branch-name')?.value || '').trim();
       const contacto = String(container.querySelector('#cfg-new-branch-contact')?.value || '').trim();
@@ -1354,7 +1536,6 @@ export async function renderConfiguracionView(container, session = {}) {
       await paint();
     });
 
-    // Abrir / cerrar editor inline de tienda aliada
     container.querySelectorAll('[data-branch-edit-open]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const idx = Number(btn.getAttribute('data-branch-edit-open'));
@@ -1370,7 +1551,6 @@ export async function renderConfiguracionView(container, session = {}) {
       });
     });
 
-    // Guardar edición de tienda aliada
     container.querySelectorAll('[data-branch-edit-save]').forEach((btn) => {
       btn.addEventListener('click', async () => {
         const idx = Number(btn.getAttribute('data-branch-edit-save'));
@@ -1409,7 +1589,6 @@ export async function renderConfiguracionView(container, session = {}) {
       });
     });
 
-    // Activar / desactivar tienda aliada
     container.querySelectorAll('[data-branch-toggle]').forEach((btn) => {
       btn.addEventListener('click', async () => {
         const idx = Number(btn.getAttribute('data-branch-toggle'));
@@ -1422,7 +1601,6 @@ export async function renderConfiguracionView(container, session = {}) {
       });
     });
 
-    // Eliminar tienda aliada
     container.querySelectorAll('[data-branch-delete]').forEach((btn) => {
       btn.addEventListener('click', async () => {
         const idx = Number(btn.getAttribute('data-branch-delete'));
@@ -1437,7 +1615,6 @@ export async function renderConfiguracionView(container, session = {}) {
       });
     });
 
-    // Guardar formulario completo
     container.querySelector('#cfg-main-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();
       const updated = collectDraftFromDom();
@@ -1451,7 +1628,6 @@ export async function renderConfiguracionView(container, session = {}) {
       await paint();
     });
 
-    // Exportar JSON
     container.querySelector('#cfg-btn-export-json')?.addEventListener('click', () => {
       const current = collectDraftFromDom();
       const blob = new Blob([JSON.stringify(current, null, 2)], { type: 'application/json' });
@@ -1466,7 +1642,6 @@ export async function renderConfiguracionView(container, session = {}) {
       notifyRedOne('Respaldo JSON de configuración descargado.', 'success');
     });
 
-    // Restaurar valores base
     container.querySelector('#cfg-btn-reset-defaults')?.addEventListener('click', async () => {
       storageAdapter.resetConfigToDefaults();
       applySurfacePreference('dark');

@@ -22,6 +22,7 @@ import { registerRoute } from '../../core/router.js';
 import { storageAdapter, STORES } from '../../services/storageAdapter.js';
 import { openAllyBackTicketModal } from '../../services/ticketService.js';
 import { formatMXN } from '../../services/orderService.js';
+import { cloudSyncService } from '../../services/cloudSyncService.js';
 
 const BRAND_CARDS = [
   { id: 'Samsung', label: 'Samsung', icon: 'fa-mobile-screen' },
@@ -1140,61 +1141,61 @@ export async function renderAliadosView(container, session = {}) {
 
     // Cambio entre las 3 pestañas
     container.querySelectorAll('[data-ally-tab]').forEach((btn) => {
-      btn.addEventListener('click', () => {
+      btn.addEventListener('click', async () => {
         if (state.activeTab === 'recepcion') syncDraftInputs();
         state.activeTab = btn.getAttribute('data-ally-tab') || 'recepcion';
         state.searchQuery = '';
-        paint();
+        await paint();
       });
     });
 
     // Subfiltros de la pestaña 3 (Recibidos)
     container.querySelectorAll('[data-recibidos-filter]').forEach((btn) => {
-      btn.addEventListener('click', () => {
+      btn.addEventListener('click', async () => {
         state.recibidosSubFilter = btn.getAttribute('data-recibidos-filter') || 'TODOS';
-        paint();
+        await paint();
       });
     });
 
     // Selector de tienda cuando entra un Admin
-    container.querySelector('#ally-branch-select')?.addEventListener('change', (e) => {
+    container.querySelector('#ally-branch-select')?.addEventListener('change', async (e) => {
       state.selectedBranchName = e.target.value;
-      paint();
+      await paint();
     });
 
     // Tarjetas de marca
     container.querySelectorAll('[data-brand-card]').forEach((btn) => {
-      btn.addEventListener('click', () => {
+      btn.addEventListener('click', async () => {
         syncDraftInputs();
         state.selectedBrand = btn.getAttribute('data-brand-card') || 'Samsung';
-        paint();
+        await paint();
       });
     });
 
     // Tarjetas de reparación
     container.querySelectorAll('[data-repair-card]').forEach((btn) => {
-      btn.addEventListener('click', () => {
+      btn.addEventListener('click', async () => {
         syncDraftInputs();
         state.selectedRepair = btn.getAttribute('data-repair-card') || 'Cambio de Pantalla';
-        paint();
+        await paint();
       });
     });
 
     // Tarjetas INCELL vs AMOLED
     container.querySelectorAll('[data-screen-quality]').forEach((btn) => {
-      btn.addEventListener('click', () => {
+      btn.addEventListener('click', async () => {
         syncDraftInputs();
         state.calidadPantalla = btn.getAttribute('data-screen-quality') || 'INCELL';
-        paint();
+        await paint();
       });
     });
 
     // Tipo de desbloqueo (Sin bloqueo / PIN / Patrón 3x3)
     container.querySelectorAll('[data-unlock-type]').forEach((btn) => {
-      btn.addEventListener('click', () => {
+      btn.addEventListener('click', async () => {
         syncDraftInputs();
         state.unlockType = btn.getAttribute('data-unlock-type') || 'NINGUNO';
-        paint();
+        await paint();
       });
     });
 
@@ -1240,7 +1241,7 @@ export async function renderAliadosView(container, session = {}) {
     });
 
     // Limpiar formulario
-    container.querySelector('#ally-clear-form-btn')?.addEventListener('click', () => {
+    container.querySelector('#ally-clear-form-btn')?.addEventListener('click', async () => {
       state.folioTienda = '';
       state.customBrand = '';
       state.modelo = '';
@@ -1251,7 +1252,7 @@ export async function renderAliadosView(container, session = {}) {
       state.patternNodes = [];
       state.accesorios = { sim: false, microSd: false, funda: false, cable: false };
       state.notas = '';
-      paint();
+      await paint();
       scrollPageToTop();
     });
 
@@ -1317,7 +1318,7 @@ export async function renderAliadosView(container, session = {}) {
       const equipoCompleto = `${brand} ${modelo}`.trim();
       const servicioCompleto = isScreen ? `${repair} (${calidadPantalla})` : repair;
 
-      const orderRecord = await storageAdapter.saveItem(STORES.ORDERS, {
+      const draftRecord = {
         folio: generateInternalOrderFolio(),
         tipoCliente: 'SUCURSAL',
         sucursalAliada: state.selectedBranchName,
@@ -1346,10 +1347,18 @@ export async function renderAliadosView(container, session = {}) {
         precioTotal: 0,
         anticipo: 0,
         saldoPendiente: 0
-      });
+      };
+
+      const { record: orderRecord, synced } = await cloudSyncService.saveAndSyncItem(
+        STORES.ORDERS,
+        draftRecord
+      );
 
       state.lastSavedOrder = orderRecord;
-      notify(`Equipo registrado con Folio Tienda ${folioTienda}.`, 'success');
+      notify(
+        `Equipo registrado con Folio Tienda ${folioTienda}${synced ? ' · Sincronizado' : ''}.`,
+        'success'
+      );
 
       // Reiniciar campos del equipo conservando el nombre de quien recibe
       state.folioTienda = '';

@@ -5,6 +5,8 @@
  * ============================================================================
  * - Listado agrupable y desplegable (acordeones) por Tienda Aliada / Sucursal,
  *   por Empleado o en Vista General, más tarjetas individuales contraíbles.
+ * - Destaca órdenes POR RECIBIR de tiendas aliadas y su estatus de ENTREGADAS
+ *   para otras tiendas, con recepción rápida en taller sincronizada.
  * - Desplegable interno en cada orden para consultar todos los datos generales
  *   tomados en recepción y la fotografía del equipo con visor modal seguro.
  * - Modal buscador de inventario en "Editar Costos e Insumos": búsqueda en vivo
@@ -14,10 +16,6 @@
  * - Cálculo automático en vivo: Insumos/Piezas + Mano de Obra = Total a Cobrar.
  * - Etiqueta POR PAGAR / PAGADO para órdenes de Tiendas Aliadas con botón de
  *   liquidación individual directa a Corte de Caja.
- * - Sincroniza al instante cambios de estado/abono, pagos de tienda, edición de
- *   costos/insumos y eliminación de órdenes (borrando también en Google Sheets).
- * - Compatible con todas las Bases Visuales y Colores de Tema (--theme-accent).
- * - Respeta Modo Mostrador ocultando costos internos y utilidad neta.
  * - Moneda estricta: Pesos Mexicanos ($0.00 MXN).
  */
 
@@ -39,8 +37,9 @@ import { openQrScannerModal } from '../../services/qrService.js';
 import { releaseOrderInventoryStock } from '../recepcion/recepcionView.js';
 import { cloudSyncService } from '../../services/cloudSyncService.js';
 
-const CONTROL_STYLE_ID = 'redone-control-styles-v9';
+const CONTROL_STYLE_ID = 'redone-control-styles-v10';
 const QR_LOOKUP_STORAGE_KEY = 'redone_qr_lookup_folio';
+let activeEscapeHandler = null;
 
 const CONTROL_CSS = `
 .ctrl-group-box {
@@ -278,10 +277,43 @@ function escapeHtml(str) {
     .replace(/"/g, '&quot;');
 }
 
+function isPendingAllyReceive(ord) {
+  if (!isOrderFromAllyStore(ord)) return false;
+  const st = String(ord?.estado || '').trim().toUpperCase();
+  const etapa = String(ord?.etapaAliado || '').trim().toUpperCase();
+  return (
+    st === 'POR_ENVIAR_TALLER' ||
+    st === 'POR_RECIBIR_TALLER' ||
+    st === 'POR_RECIBIR' ||
+    etapa === 'POR_ENVIAR'
+  );
+}
+
+function belongsToSessionAlly(ord, session) {
+  const role = String(session?.role || '').trim().toUpperCase();
+  if (role !== 'TIENDA_ALIADA') return true;
+
+  const branchId = String(session?.branchId || session?.userId || '').trim().toLowerCase();
+  const branchName = String(session?.branchName || session?.name || '').trim().toLowerCase();
+
+  const ordBranchId = String(ord?.branchId || ord?.allyBranchId || '').trim().toLowerCase();
+  const ordBranchName = String(
+    ord?.sucursalAliada || ord?.branchName || ord?.sucursal || ord?.nombreSucursal || ''
+  )
+    .trim()
+    .toLowerCase();
+
+  if (branchId && ordBranchId && branchId === ordBranchId) return true;
+  if (branchName && ordBranchName && branchName === ordBranchName) return true;
+  return false;
+}
+
 function getStatusBadgeStyle(status) {
   switch (status) {
     case 'POR_ENVIAR_TALLER':
-      return 'background:rgba(168,85,247,0.16);border:1px solid rgba(168,85,247,0.45);color:#9333EA;';
+    case 'POR_RECIBIR_TALLER':
+    case 'POR_RECIBIR':
+      return 'background:rgba(245,158,11,0.18);border:1px solid rgba(245,158,11,0.5);color:#FBBF24;';
     case 'RECIBIDO':
       return 'background:rgba(14,165,233,0.15);border:1px solid rgba(14,165,233,0.45);color:#0284C7;';
     case 'EN_DIAGNOSTICO':
@@ -292,7 +324,7 @@ function getStatusBadgeStyle(status) {
     case 'LISTO':
       return 'background:rgba(16,185,129,0.16);border:1px solid rgba(16,185,129,0.45);color:#059669;';
     case 'ENTREGADO':
-      return 'background:var(--bg-input);border:1px solid var(--border-subtle);color:var(--text-secondary);';
+      return 'background:rgba(16,185,129,0.12);border:1px solid rgba(16,185,129,0.35);color:#34D399;';
     case 'CANCELADO':
       return 'background:rgba(239,68,68,0.12);border:1px solid rgba(239,68,68,0.35);color:#DC2626;';
     default:
@@ -310,7 +342,7 @@ function getOrderGroupKeyAndLabel(ord, groupByMode) {
   if (groupByMode === 'TIENDA') {
     const isAlly = isOrderFromAllyStore(ord);
     const label = isAlly
-      ? String(ord.sucursalAliada || 'Tienda Aliada').trim()
+      ? String(ord.sucursalAliada || ord.branchName || 'Tienda Aliada').trim()
       : 'Mostrador Directo RedOne';
     return { key: `tienda_${label.toLowerCase()}`, label, icon: isAlly ? 'fa-store' : 'fa-shop' };
   }
@@ -388,14 +420,28 @@ function classifyInventoryTarget(item) {
 
 export async function renderControlView(container, session) {
   ensureControlStyles();
-  const showInternalCosts = canViewInternalCosts(session?.role);
+  const isAllySession = String(session?.role || '').trim().toUpperCase() === 'TIENDA_ALIADA';
+  const showInternalCosts = !isAllySession && canViewInternalCosts(session?.role);
   const invStoreName = STORES.INVENTORY;
 
+  if (cloudSyncService?.isEnabled?.()) {
+    try {
+      await cloudSyncService.pullRemoteChanges();
+    } catch (_) {}
+  }
+
   let allOrders = await storageAdapter.getAll(STORES.ORDERS);
+  if (isAllySession) {
+    allOrders = allOrders.filter((ord) => belongsToSessionAlly(ord, session));
+  }
   allOrders.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
 
   let inventoryItems = [];
   const loadInventoryItems = async () => {
+    if (!showInternalCosts) {
+      inventoryItems = [];
+      return inventoryItems;
+    }
     try {
       const rows = await storageAdapter.getAll(invStoreName);
       inventoryItems = (Array.isArray(rows) ? rows : [])
@@ -442,7 +488,7 @@ export async function renderControlView(container, session) {
   };
 
   let activeFilter = 'ACTIVAS';
-  let groupByMode = 'TIENDA';
+  let groupByMode = isAllySession ? 'GENERAL' : 'TIENDA';
   let searchQuery = '';
 
   const collapsedGroups = new Set();
@@ -498,12 +544,16 @@ export async function renderControlView(container, session) {
     return allOrders.filter((ord) => {
       const st = String(ord.estado || 'RECIBIDO').toUpperCase();
 
-      if (activeFilter === 'ACTIVAS') {
+      if (activeFilter === 'POR_RECIBIR_TIENDAS') {
+        if (!isPendingAllyReceive(ord)) return false;
+      } else if (activeFilter === 'ACTIVAS') {
         if (st === 'ENTREGADO' || st === 'CANCELADO') return false;
       } else if (activeFilter === 'LISTAS') {
         if (st !== 'LISTO') return false;
       } else if (activeFilter === 'ENTREGADAS') {
         if (st !== 'ENTREGADO') return false;
+      } else if (activeFilter === 'ENTREGADAS_TIENDAS') {
+        if (!isOrderFromAllyStore(ord) || st !== 'ENTREGADO') return false;
       } else if (activeFilter === 'CANCELADAS') {
         if (st !== 'CANCELADO') return false;
       }
@@ -512,6 +562,7 @@ export async function renderControlView(container, session) {
         const q = searchQuery.trim().toLowerCase();
         const haystack = [
           ord.folio,
+          ord.folioTienda,
           ord.clienteNombre,
           ord.clienteTelefono,
           ord.sucursalAliada,
@@ -747,6 +798,7 @@ export async function renderControlView(container, session) {
   };
 
   const openInventorySearchModal = async (orderId) => {
+    if (!showInternalCosts) return;
     activeInventoryModalOrderId = orderId;
     inventoryModalQuery = '';
     await loadInventoryItems();
@@ -781,6 +833,8 @@ export async function renderControlView(container, session) {
     const waEvent = getWhatsAppEventForStatus(ord.estado);
     const waUrl = buildOrderWhatsAppLink(ord, waEvent);
     const isAlly = isOrderFromAllyStore(ord);
+    const pendingReceive = isPendingAllyReceive(ord);
+    const isDelivered = String(ord.estado || '').trim().toUpperCase() === 'ENTREGADO';
 
     const costoRef = Math.max(0, Number(ord.costoRefaccion) || 0);
     const manoObra = Math.max(0, Number(ord.manoObra) || 0);
@@ -809,24 +863,31 @@ export async function renderControlView(container, session) {
     let unlockInfo = 'Sin bloqueo';
     if (ord.tipoBloqueo === 'PATRON' && Array.isArray(ord.patronDesbloqueo) && ord.patronDesbloqueo.length > 0) {
       unlockInfo = `Patrón: ${ord.patronDesbloqueo.join('→')}`;
+    } else if (ord.valorDesbloqueo) {
+      unlockInfo = `${ord.tipoBloqueo || 'Clave'}: ${ord.valorDesbloqueo}`;
     } else if (ord.tipoBloqueo === 'PIN' && ord.pinDesbloqueo) {
       unlockInfo = `PIN: ${ord.pinDesbloqueo}`;
     }
 
     const receivedAccessoriesText = formatReceivedAccessories(ord.accesorios);
     const origenLabel = isAlly
-      ? `Sucursal Aliada (${ord.sucursalAliada || 'Sin nombre'})`
+      ? `Sucursal Aliada (${ord.sucursalAliada || 'Sin nombre'})${ord.folioTienda ? ` · Fol. Tienda: ${ord.folioTienda}` : ''}`
       : 'Público General';
+
+    const statusText = pendingReceive
+      ? 'Por recibir en taller'
+      : isDelivered && isAlly
+      ? 'Entregada a tienda'
+      : STATUS_LABELS[ord.estado] || ord.estado;
 
     return `
       <article class="card space-y-3 ctrl-order-card ${isCardCollapsed ? 'is-card-collapsed' : ''}" data-order-card="${escapeHtml(ord.id)}">
-        <!-- Cabecera Folio, Estado y Colapso -->
         <div class="flex items-start justify-between gap-2 border-b pb-2.5 ctrl-card-toggle" data-toggle-card="${escapeHtml(ord.id)}" title="Toca para contraer o desplegar esta orden">
           <div class="min-w-0 flex-1">
             <div class="flex flex-wrap items-center gap-1.5">
               <span class="badge badge-folio font-mono">${escapeHtml(ord.folio)}</span>
               <span class="badge" style="${getStatusBadgeStyle(ord.estado)}">
-                ${escapeHtml(STATUS_LABELS[ord.estado] || ord.estado)}
+                ${escapeHtml(statusText)}
               </span>
               ${
                 isAlly
@@ -840,7 +901,7 @@ export async function renderControlView(container, session) {
               ${escapeHtml(ord.equipoCompleto)}
             </h3>
             <p class="text-xs" style="margin:0.15rem 0 0;color:var(--text-muted);">
-              <i class="fa-solid fa-user" aria-hidden="true"></i>
+              <i class="fa-solid ${isAlly ? 'fa-store theme-text' : 'fa-user'}" aria-hidden="true"></i>
               <strong style="color:var(--text-secondary);">${escapeHtml(ord.clienteNombre)}</strong>
               ${
                 ord.sucursalAliada
@@ -860,9 +921,31 @@ export async function renderControlView(container, session) {
           </div>
         </div>
 
-        <!-- Cuerpo Desplegable de la Orden -->
         <div class="ctrl-order-body space-y-3">
-          <!-- Botón Desplegable de Datos Generales y Fotografía -->
+          ${
+            pendingReceive && !isAllySession
+              ? `
+              <div class="rounded-xl border p-2.5 flex flex-wrap items-center justify-between gap-2" style="background:rgba(245,158,11,0.12);border-color:rgba(245,158,11,0.45);">
+                <div class="text-xs">
+                  <strong class="text-amber-400 block">
+                    <i class="fa-solid fa-truck-pickup mr-1" aria-hidden="true"></i>
+                    Por recibir de ${escapeHtml(ord.sucursalAliada || 'Tienda Aliada')}
+                  </strong>
+                  <span style="color:var(--text-secondary);">Recibió en tienda: ${escapeHtml(ord.recibidoPor || 'No indicado')}</span>
+                </div>
+                <button
+                  type="button"
+                  data-receive-ally-order="${escapeHtml(ord.id)}"
+                  class="btn btn-primary btn-sm"
+                >
+                  <i class="fa-solid fa-check-double" aria-hidden="true"></i>
+                  <span>Marcar Recibido</span>
+                </button>
+              </div>
+            `
+              : ''
+          }
+
           <div class="space-y-2">
             <button
               type="button"
@@ -927,7 +1010,6 @@ export async function renderControlView(container, session) {
             }
           </div>
 
-          <!-- Detalles del Servicio y Seguridad -->
           <div class="space-y-1.5 text-xs">
             <div class="flex justify-between gap-2">
               <span style="color:var(--text-muted);">Servicio:</span>
@@ -955,7 +1037,6 @@ export async function renderControlView(container, session) {
             </div>
           </div>
 
-          <!-- Resumen Financiero MXN -->
           <div class="rounded-xl border p-2.5 space-y-1 text-xs" style="background:var(--bg-input);border-color:var(--border-subtle);">
             ${
               isAlly
@@ -1006,7 +1087,6 @@ export async function renderControlView(container, session) {
             }
           </div>
 
-          <!-- Botones de Edición de Costos e Insumos + Pago Tienda Aliada -->
           ${
             showInternalCosts
               ? `
@@ -1039,7 +1119,6 @@ export async function renderControlView(container, session) {
               : ''
           }
 
-          <!-- Panel Inline de Edición de Insumos, Piezas de Inventario, Mano de Obra y Precio -->
           ${
             showInternalCosts && isEditing
               ? `
@@ -1049,7 +1128,6 @@ export async function renderControlView(container, session) {
                   Desglose de Insumos, Inventario, Mano de Obra y Total (${escapeHtml(ord.folio)})
                 </div>
 
-                <!-- Lanzador de Buscador en Ventana Modal de Inventario -->
                 <div class="ctrl-inv-picker flex items-center justify-between gap-2">
                   <div class="min-w-0">
                     <span class="text-[11px] font-black block" style="color:var(--text-primary);">
@@ -1081,7 +1159,6 @@ export async function renderControlView(container, session) {
                   </div>
                 </div>
 
-                <!-- Lista Dinámica de Insumos / Piezas Compradas -->
                 <div class="space-y-2">
                   <div class="flex items-center justify-between">
                     <span class="form-label" style="margin:0;">Insumos / Piezas / Costos Extra (MXN)</span>
@@ -1148,7 +1225,6 @@ export async function renderControlView(container, session) {
                   </div>
                 </div>
 
-                <!-- Mano de Obra y Total a Cobrar (Auto-calculado Piezas + Mano de Obra) -->
                 <div class="grid grid-cols-2 gap-2">
                   <div class="form-group">
                     <label class="form-label"><span>Mano de Obra (MXN)</span></label>
@@ -1177,7 +1253,6 @@ export async function renderControlView(container, session) {
                   </div>
                 </div>
 
-                <!-- Resumen Calculado en Vivo -->
                 <div id="edit-preview-${escapeHtml(ord.id)}" class="rounded-lg border p-2 text-[11px] flex flex-wrap justify-between gap-2" style="background:var(--bg-card);border-color:var(--border-subtle);">
                   <span>Piezas: <strong class="font-mono" style="color:var(--text-primary);">${escapeHtml(formatMXN(costoRef))}</strong></span>
                   <span>Mano Obra: <strong class="font-mono theme-text">${escapeHtml(formatMXN(manoObra))}</strong></span>
@@ -1198,46 +1273,50 @@ export async function renderControlView(container, session) {
               : ''
           }
 
-          <!-- Controles Rápidos de Estado y Cobro -->
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
-            <div class="form-group">
-              <label class="form-label" for="status-sel-${escapeHtml(ord.id)}"><span>Actualizar Estado</span></label>
-              <select id="status-sel-${escapeHtml(ord.id)}" data-order-status="${escapeHtml(ord.id)}" class="form-select text-xs font-bold">
-                ${ORDER_STATUSES.map(
-                  (st) =>
-                    `<option value="${st}" ${ord.estado === st ? 'selected' : ''}>${escapeHtml(STATUS_LABELS[st] || st)}</option>`
-                ).join('')}
-              </select>
-            </div>
+          ${
+            !isAllySession
+              ? `
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                <div class="form-group">
+                  <label class="form-label" for="status-sel-${escapeHtml(ord.id)}"><span>Actualizar Estado</span></label>
+                  <select id="status-sel-${escapeHtml(ord.id)}" data-order-status="${escapeHtml(ord.id)}" class="form-select text-xs font-bold">
+                    ${ORDER_STATUSES.map(
+                      (st) =>
+                        `<option value="${st}" ${ord.estado === st ? 'selected' : ''}>${escapeHtml(STATUS_LABELS[st] || st)}</option>`
+                    ).join('')}
+                  </select>
+                </div>
 
-            <div class="form-group">
-              <label class="form-label" for="abono-inp-${escapeHtml(ord.id)}">
-                <span>${saldo > 0 ? 'Abonar / Liquidar (MXN)' : 'Saldo Liquidado'}</span>
-              </label>
-              <div class="flex gap-1.5">
-                <input
-                  type="number"
-                  id="abono-inp-${escapeHtml(ord.id)}"
-                  min="0"
-                  max="${saldo}"
-                  step="1"
-                  placeholder="${saldo > 0 ? saldo : '0'}"
-                  ${saldo <= 0 ? 'disabled' : ''}
-                  class="form-input form-input-mono text-xs"
-                />
-                <button
-                  type="button"
-                  data-order-save="${escapeHtml(ord.id)}"
-                  class="btn btn-primary btn-sm shrink-0"
-                  title="Guardar cambios de estado o abono"
-                >
-                  <i class="fa-solid fa-check" aria-hidden="true"></i>
-                </button>
+                <div class="form-group">
+                  <label class="form-label" for="abono-inp-${escapeHtml(ord.id)}">
+                    <span>${saldo > 0 ? 'Abonar / Liquidar (MXN)' : 'Saldo Liquidado'}</span>
+                  </label>
+                  <div class="flex gap-1.5">
+                    <input
+                      type="number"
+                      id="abono-inp-${escapeHtml(ord.id)}"
+                      min="0"
+                      max="${saldo}"
+                      step="1"
+                      placeholder="${saldo > 0 ? saldo : '0'}"
+                      ${saldo <= 0 ? 'disabled' : ''}
+                      class="form-input form-input-mono text-xs"
+                    />
+                    <button
+                      type="button"
+                      data-order-save="${escapeHtml(ord.id)}"
+                      class="btn btn-primary btn-sm shrink-0"
+                      title="Guardar cambios de estado o abono"
+                    >
+                      <i class="fa-solid fa-check" aria-hidden="true"></i>
+                    </button>
+                  </div>
+                </div>
               </div>
-            </div>
-          </div>
+            `
+              : ''
+          }
 
-          <!-- Acciones de Ticket Cliente, Imprimir QR y WhatsApp -->
           <div class="grid grid-cols-3 gap-1.5 pt-1">
             <button
               type="button"
@@ -1268,27 +1347,32 @@ export async function renderControlView(container, session) {
             </a>
           </div>
 
-          <!-- Acciones de Edición Completa y Eliminación -->
-          <div class="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              data-order-edit="${escapeHtml(ord.id)}"
-              class="btn btn-secondary btn-sm"
-              title="Editar datos de la orden en Recepción"
-            >
-              <i class="fa-solid fa-pen" aria-hidden="true"></i>
-              <span>Editar</span>
-            </button>
-            <button
-              type="button"
-              data-order-delete="${escapeHtml(ord.id)}"
-              class="btn btn-danger btn-sm"
-              title="Eliminar orden guardada"
-            >
-              <i class="fa-solid fa-trash-can" aria-hidden="true"></i>
-              <span>Eliminar</span>
-            </button>
-          </div>
+          ${
+            !isAllySession
+              ? `
+              <div class="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  data-order-edit="${escapeHtml(ord.id)}"
+                  class="btn btn-secondary btn-sm"
+                  title="Editar datos de la orden en Recepción"
+                >
+                  <i class="fa-solid fa-pen" aria-hidden="true"></i>
+                  <span>Editar</span>
+                </button>
+                <button
+                  type="button"
+                  data-order-delete="${escapeHtml(ord.id)}"
+                  class="btn btn-danger btn-sm"
+                  title="Eliminar orden guardada"
+                >
+                  <i class="fa-solid fa-trash-can" aria-hidden="true"></i>
+                  <span>Eliminar</span>
+                </button>
+              </div>
+            `
+              : ''
+          }
         </div>
       </article>
     `;
@@ -1342,6 +1426,10 @@ export async function renderControlView(container, session) {
       listEl.innerHTML = Array.from(groupsMap.values())
         .map((grp) => {
           const isCollapsed = collapsedGroups.has(grp.key);
+          const pendingCount = grp.orders.filter((o) => isPendingAllyReceive(o)).length;
+          const deliveredCount = grp.orders.filter(
+            (o) => String(o.estado || '').trim().toUpperCase() === 'ENTREGADO'
+          ).length;
           const groupTotal = grp.orders.reduce((acc, o) => {
             const t = Number(o.precioTotal) || (Number(o.costoRefaccion) || 0) + (Number(o.manoObra) || 0);
             return acc + t;
@@ -1366,11 +1454,23 @@ export async function renderControlView(container, session) {
                     <i class="fa-solid ${escapeHtml(grp.icon)}" aria-hidden="true"></i>
                   </span>
                   <div class="min-w-0">
-                    <div class="text-sm font-black truncate" style="color:var(--text-primary);">
-                      ${escapeHtml(grp.label)}
-                      <span class="badge badge-folio font-mono ml-1.5">${grp.orders.length} ${grp.orders.length === 1 ? 'equipo' : 'equipos'}</span>
+                    <div class="flex flex-wrap items-center gap-1.5">
+                      <span class="text-sm font-black truncate" style="color:var(--text-primary);">
+                        ${escapeHtml(grp.label)}
+                      </span>
+                      <span class="badge badge-folio font-mono">${grp.orders.length} ${grp.orders.length === 1 ? 'equipo' : 'equipos'}</span>
+                      ${
+                        pendingCount > 0
+                          ? `<span class="ctrl-pay-pill unpaid">Por recibir: ${pendingCount}</span>`
+                          : ''
+                      }
+                      ${
+                        deliveredCount > 0
+                          ? `<span class="ctrl-pay-pill paid">Entregadas: ${deliveredCount}</span>`
+                          : ''
+                      }
                     </div>
-                    <div class="text-[11px]" style="color:var(--text-muted);">
+                    <div class="text-[11px] mt-0.5" style="color:var(--text-muted);">
                       Total grupo: <strong class="font-mono" style="color:var(--text-primary);">${escapeHtml(formatMXN(groupTotal))}</strong> ·
                       Por cobrar: <strong class="font-mono text-amber-500">${escapeHtml(formatMXN(groupPending))}</strong>
                     </div>
@@ -1398,6 +1498,46 @@ export async function renderControlView(container, session) {
   };
 
   const bindOrderListEvents = (listEl) => {
+    listEl.querySelectorAll('[data-receive-ally-order]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const id = btn.getAttribute('data-receive-ally-order');
+        if (!id) return;
+        try {
+          const existing = allOrders.find((o) => o.id === id);
+          let updated = await updateOrderStatusAndPayment(
+            id,
+            {
+              nuevoEstado: 'RECIBIDO',
+              nota: 'Recibido en taller desde Control de Órdenes'
+            },
+            session
+          );
+          updated = await storageAdapter.saveItem(
+            STORES.ORDERS,
+            {
+              ...(existing || {}),
+              ...updated,
+              estado: 'RECIBIDO',
+              etapaAliado: 'RECIBIDO_TALLER',
+              recibidoEnTallerAt: new Date().toISOString(),
+              recibidoEnTallerPor: session?.name || 'Staff RedOne'
+            },
+            { triggerSync: false }
+          );
+          const syncRes = await cloudSyncService.saveAndSyncItem(STORES.ORDERS, updated);
+          updated = syncRes.record || updated;
+          allOrders = allOrders.map((o) => (o.id === id ? updated : o));
+          window.RedOne?.toast?.(
+            `Orden ${updated.folio} marcada como RECIBIDA en taller${syncRes.synced ? ' · Sincronizada' : ''}.`,
+            'success'
+          );
+          renderOrderCards();
+        } catch (err) {
+          window.RedOne?.toast?.(`No se pudo marcar como recibida: ${err.message}`, 'error');
+        }
+      });
+    });
+
     listEl.querySelectorAll('[data-toggle-group]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const key = btn.getAttribute('data-toggle-group');
@@ -1596,7 +1736,7 @@ export async function renderControlView(container, session) {
           allOrders = allOrders.map((o) => (o.id === id ? updated : o));
           editingOrderIds.delete(id);
           window.RedOne?.toast?.(
-            `Guardado ${updated.folio} · Total: ${formatMXN(updated.precioTotal)}${syncOrderRes.synced ? ' · Sincronizado' : ''}`,
+            `Guardado ${updated.folio} · Total: ${formatMXN(updated.precioTotal)}${syncOrderRes.synced ? ' · Sincronizada' : ''}`,
             'success'
           );
           renderOrderCards();
@@ -1685,6 +1825,7 @@ export async function renderControlView(container, session) {
         const abonoExtra = Math.max(0, Number(abonoInput?.value) || 0);
 
         try {
+          const existing = allOrders.find((o) => o.id === id);
           let updated = await updateOrderStatusAndPayment(
             id,
             {
@@ -1694,6 +1835,19 @@ export async function renderControlView(container, session) {
             },
             session
           );
+
+          if (String(nuevoEstado || '').toUpperCase() === 'ENTREGADO') {
+            updated = await storageAdapter.saveItem(
+              STORES.ORDERS,
+              {
+                ...(existing || {}),
+                ...updated,
+                etapaAliado: 'ENTREGADO_TIENDA',
+                fechaEntrega: updated.fechaEntrega || new Date().toISOString()
+              },
+              { triggerSync: false }
+            );
+          }
 
           const syncRes = await cloudSyncService.saveAndSyncItem(STORES.ORDERS, updated);
           updated = syncRes.record || updated;
@@ -1713,7 +1867,6 @@ export async function renderControlView(container, session) {
 
   container.innerHTML = `
     <div class="space-y-5">
-      <!-- Encabezado -->
       <div class="view-header">
         <div>
           <h2 class="view-title">
@@ -1721,7 +1874,7 @@ export async function renderControlView(container, session) {
             <span>Control de Órdenes de Taller</span>
           </h2>
           <p class="view-subtitle">
-            Agrupación desplegable por tienda o empleado, ficha completa con foto, suma automática Piezas + Mano de Obra y control B2B
+            Órdenes por recibir de tiendas aliadas, estatus de entregadas a tiendas, ficha con foto y control B2B
           </p>
         </div>
 
@@ -1738,7 +1891,6 @@ export async function renderControlView(container, session) {
         </div>
       </div>
 
-      <!-- Barra de Búsqueda, Filtros y Agrupación Desplegable -->
       <div class="card space-y-3">
         <div class="grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
           <div class="form-group md:col-span-2">
@@ -1749,7 +1901,7 @@ export async function renderControlView(container, session) {
               type="search"
               id="control-search-input"
               value="${escapeHtml(searchQuery)}"
-              placeholder="Ej. ORD-0001, Samsung A54, Ixmicel, Carlos..."
+              placeholder="Ej. ORD-0001, Samsung A54, Tienda Aliada..."
               class="form-input"
             />
           </div>
@@ -1759,9 +1911,9 @@ export async function renderControlView(container, session) {
               <span>Agrupar lista por</span>
             </label>
             <select id="control-groupby-select" class="form-select font-bold">
-              <option value="TIENDA" selected>Tienda / Sucursal Aliada</option>
-              <option value="EMPLEADO">Empleado que recibió</option>
-              <option value="GENERAL">Vista General (sin agrupar)</option>
+              <option value="TIENDA" ${groupByMode === 'TIENDA' ? 'selected' : ''}>Tienda / Sucursal Aliada</option>
+              <option value="EMPLEADO" ${groupByMode === 'EMPLEADO' ? 'selected' : ''}>Empleado que recibió</option>
+              <option value="GENERAL" ${groupByMode === 'GENERAL' ? 'selected' : ''}>Vista General (sin agrupar)</option>
             </select>
           </div>
         </div>
@@ -1769,8 +1921,10 @@ export async function renderControlView(container, session) {
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="chip-group" role="tablist" aria-label="Filtrar órdenes por estado">
             <button type="button" data-filter-tab="ACTIVAS" class="chip-btn ${activeFilter === 'ACTIVAS' ? 'is-selected' : ''}">Activas en Taller</button>
+            <button type="button" data-filter-tab="POR_RECIBIR_TIENDAS" class="chip-btn ${activeFilter === 'POR_RECIBIR_TIENDAS' ? 'is-selected' : ''}">Por Recibir (Tiendas)</button>
             <button type="button" data-filter-tab="LISTAS" class="chip-btn ${activeFilter === 'LISTAS' ? 'is-selected' : ''}">Listas para Entrega</button>
             <button type="button" data-filter-tab="ENTREGADAS" class="chip-btn ${activeFilter === 'ENTREGADAS' ? 'is-selected' : ''}">Entregadas</button>
+            <button type="button" data-filter-tab="ENTREGADAS_TIENDAS" class="chip-btn ${activeFilter === 'ENTREGADAS_TIENDAS' ? 'is-selected' : ''}">Entregadas (Tiendas)</button>
             <button type="button" data-filter-tab="TODAS" class="chip-btn ${activeFilter === 'TODAS' ? 'is-selected' : ''}">Todas</button>
             <button type="button" data-filter-tab="CANCELADAS" class="chip-btn ${activeFilter === 'CANCELADAS' ? 'is-selected' : ''}">Canceladas</button>
           </div>
@@ -1782,10 +1936,8 @@ export async function renderControlView(container, session) {
         </div>
       </div>
 
-      <!-- Listado Agrupado de Órdenes -->
       <div id="control-orders-list" class="space-y-4"></div>
 
-      <!-- Modal Buscador de Inventario -->
       <div id="ctrl-inv-search-modal" class="ctrl-photo-modal hidden" role="dialog" aria-modal="true" aria-labelledby="ctrl-inv-modal-title">
         <div class="ctrl-inv-modal-card">
           <div class="flex items-start justify-between gap-2">
@@ -1814,7 +1966,6 @@ export async function renderControlView(container, session) {
         </div>
       </div>
 
-      <!-- Visor Modal Seguro para Fotografía del Equipo -->
       <div id="ctrl-photo-lightbox" class="ctrl-photo-modal hidden" role="dialog" aria-modal="true" aria-labelledby="ctrl-photo-lightbox-title">
         <div class="ctrl-photo-modal-card">
           <div class="flex items-start justify-between gap-2">
@@ -1851,16 +2002,21 @@ export async function renderControlView(container, session) {
   });
 
   if (typeof document !== 'undefined') {
-    const onKeyDown = (e) => {
+    if (activeEscapeHandler) {
+      document.removeEventListener('keydown', activeEscapeHandler);
+    }
+    activeEscapeHandler = (e) => {
       if (e.key === 'Escape') {
-        if (invModalEl && !invModalEl.classList.contains('hidden')) {
+        const curInvModal = container.querySelector('#ctrl-inv-search-modal');
+        const curLightbox = container.querySelector('#ctrl-photo-lightbox');
+        if (curInvModal && !curInvModal.classList.contains('hidden')) {
           closeInventorySearchModal();
-        } else if (lightboxEl && !lightboxEl.classList.contains('hidden')) {
+        } else if (curLightbox && !curLightbox.classList.contains('hidden')) {
           closePhotoLightbox();
         }
       }
     };
-    document.addEventListener('keydown', onKeyDown);
+    document.addEventListener('keydown', activeEscapeHandler);
   }
 
   container.querySelector('#btn-control-scan-qr')?.addEventListener('click', () => {

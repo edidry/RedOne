@@ -86,10 +86,6 @@ function extractOrderInventoryIds(order = {}) {
   return ids;
 }
 
-/**
- * Devuelve al inventario las unidades vinculadas a una orden eliminada.
- * Puede llamarse desde controlView.js al borrar una orden.
- */
 export async function releaseOrderInventoryStock(order) {
   const ids = extractOrderInventoryIds(order);
   const touchedIds = new Set();
@@ -118,7 +114,7 @@ async function applyInventoryDeltaForOrder(prevIds = [], nextIds = []) {
   for (const id of allIds) {
     const before = prevCounts.get(id) || 0;
     const after = nextCounts.get(id) || 0;
-    const diff = after - before; // > 0 descuenta stock; < 0 devuelve stock
+    const diff = after - before;
     if (diff > 0) {
       for (let i = 0; i < diff; i++) {
         await adjustInventoryStockById(id, -1);
@@ -266,11 +262,18 @@ function compressImageFileToDataUrl(file, maxWidth = 800, quality = 0.78) {
 export async function renderRecepcionView(container, session) {
   ensureRecepcionStyles();
   const cfg = storageAdapter.getConfig();
-  const showInternalCost = canViewInternalCosts(session?.role);
+  const isAllySession = String(session?.role || '').trim().toUpperCase() === 'TIENDA_ALIADA';
+  const showInternalCost = !isAllySession && canViewInternalCosts(session?.role);
   const branches = Array.isArray(cfg.branches) ? cfg.branches.filter((b) => b.activa !== false) : [];
   const deliveryTimes = cfg.catalogs?.deliveryTimes || ['Mismo día (2 a 4 horas)', '24 horas'];
 
-  let clientType = 'PUBLICO';
+  const sessionBranchName = String(session?.branchName || session?.name || '').trim();
+  const matchedSessionBranch = isAllySession
+    ? branches.find((b) => String(b.nombre || '').trim().toLowerCase() === sessionBranchName.toLowerCase()) ||
+      null
+    : null;
+
+  let clientType = isAllySession ? 'SUCURSAL' : 'PUBLICO';
   let lockType = 'NINGUNO';
   let patternNodes = [];
   let isDrawingPattern = false;
@@ -293,7 +296,6 @@ export async function renderRecepcionView(container, session) {
 
   container.innerHTML = `
     <div class="space-y-5">
-      <!-- Encabezado -->
       <div class="view-header">
         <div>
           <h2 class="view-title">
@@ -320,10 +322,8 @@ export async function renderRecepcionView(container, session) {
         </div>
       </div>
 
-      <!-- Aviso visual claro cuando viene transferido desde el Cotizador -->
       <div id="rec-quote-origin-banner" class="hidden rec-quote-origin-banner"></div>
 
-      <!-- Banner de Orden Recién Creada / Actualizada (Oculto hasta guardar) -->
       <div
         id="rec-success-banner"
         class="hidden card"
@@ -331,7 +331,6 @@ export async function renderRecepcionView(container, session) {
       ></div>
 
       <form id="recepcion-order-form" class="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        <!-- COLUMNA IZQUIERDA: CLIENTE, EQUIPO Y FOTO -->
         <div class="space-y-4">
           <div class="card card-accent rec-section-box" data-rec-section="cliente">
             <button type="button" class="rec-section-toggle" data-toggle-rec-section="cliente" aria-expanded="true">
@@ -347,17 +346,17 @@ export async function renderRecepcionView(container, session) {
 
             <div class="rec-section-body space-y-4">
               <div class="grid grid-cols-2 gap-2">
-                <button type="button" id="rec-type-publico" class="btn btn-primary btn-sm">
+                <button type="button" id="rec-type-publico" class="btn ${clientType === 'PUBLICO' ? 'btn-primary' : 'btn-secondary'} btn-sm">
                   <i class="fa-solid fa-user" aria-hidden="true"></i>
                   <span>Público General</span>
                 </button>
-                <button type="button" id="rec-type-sucursal" class="btn btn-secondary btn-sm">
+                <button type="button" id="rec-type-sucursal" class="btn ${clientType === 'SUCURSAL' ? 'btn-primary' : 'btn-secondary'} btn-sm">
                   <i class="fa-solid fa-store" aria-hidden="true"></i>
                   <span>${escapeHtml(cfg.labels?.sucursalAliada || 'Sucursal Aliada')}</span>
                 </button>
               </div>
 
-              <div id="rec-branch-wrap" class="hidden form-group">
+              <div id="rec-branch-wrap" class="${clientType === 'SUCURSAL' ? '' : 'hidden'} form-group">
                 <label for="rec-branch-select" class="form-label">
                   <span>Selecciona ${escapeHtml(cfg.labels?.sucursalAliada || 'Sucursal Aliada')}</span>
                 </label>
@@ -402,7 +401,6 @@ export async function renderRecepcionView(container, session) {
             </div>
           </div>
 
-          <!-- DATOS DEL EQUIPO Y FALLA -->
           <div class="card rec-section-box is-collapsed" data-rec-section="equipo">
             <button type="button" class="rec-section-toggle" data-toggle-rec-section="equipo" aria-expanded="false">
               <span class="card-title" style="margin:0;">
@@ -522,7 +520,6 @@ export async function renderRecepcionView(container, session) {
             </div>
           </div>
 
-          <!-- FOTOGRAFÍA DEL EQUIPO -->
           <div class="card rec-section-box is-collapsed" data-rec-section="foto">
             <button type="button" class="rec-section-toggle" data-toggle-rec-section="foto" aria-expanded="false">
               <span class="card-title" style="margin:0;">
@@ -569,9 +566,7 @@ export async function renderRecepcionView(container, session) {
           </div>
         </div>
 
-        <!-- COLUMNA DERECHA: ACCESORIOS, BLOQUEO, EXTRAS Y PRESUPUESTO MXN -->
         <div class="space-y-4">
-          <!-- CHECKLIST DE ACCESORIOS Y EXCLUSIÓN LEGAL -->
           <div class="card rec-section-box is-collapsed" data-rec-section="accesorios">
             <button type="button" class="rec-section-toggle" data-toggle-rec-section="accesorios" aria-expanded="false">
               <span class="card-title" style="margin:0;">
@@ -618,7 +613,6 @@ export async function renderRecepcionView(container, session) {
             </div>
           </div>
 
-          <!-- SEGURIDAD Y PATRÓN DE DESBLOQUEO -->
           <div class="card rec-section-box is-collapsed" data-rec-section="bloqueo">
             <button type="button" class="rec-section-toggle" data-toggle-rec-section="bloqueo" aria-expanded="false">
               <span class="card-title" style="margin:0;">
@@ -693,7 +687,6 @@ export async function renderRecepcionView(container, session) {
             </div>
           </div>
 
-          <!-- COSTOS EXTRA / SERVICIOS ADICIONALES EN RECEPCIÓN -->
           <div class="card rec-section-box is-collapsed" data-rec-section="extras">
             <button type="button" class="rec-section-toggle" data-toggle-rec-section="extras" aria-expanded="false">
               <span class="card-title" style="margin:0;">
@@ -736,7 +729,6 @@ export async function renderRecepcionView(container, session) {
             </div>
           </div>
 
-          <!-- IMPORTES EN PESOS MEXICANOS ($0.00 MXN) -->
           <div class="card rec-section-box is-collapsed" data-rec-section="presupuesto">
             <button type="button" class="rec-section-toggle" data-toggle-rec-section="presupuesto" aria-expanded="false">
               <span class="card-title" style="margin:0;">
@@ -826,7 +818,6 @@ export async function renderRecepcionView(container, session) {
                 </div>
               </div>
 
-              <!-- Resumen Final con Mano de Obra Interna y Extras -->
               <div
                 class="rounded-xl border p-3.5 space-y-2"
                 style="background:var(--bg-input);border-color:var(--border-subtle);"
@@ -860,7 +851,6 @@ export async function renderRecepcionView(container, session) {
     </div>
   `;
 
-  // --- Referencias DOM y lógica interactiva ---
   const formEl = container.querySelector('#recepcion-order-form');
   const quoteOriginBanner = container.querySelector('#rec-quote-origin-banner');
   const btnPublico = container.querySelector('#rec-type-publico');
@@ -935,7 +925,7 @@ export async function renderRecepcionView(container, session) {
       selectedMainInventoryIds = [];
       renderExtrasList();
       renderPhotoUI('');
-      setClientTypeUI('PUBLICO');
+      setClientTypeUI(isAllySession ? 'SUCURSAL' : 'PUBLICO', matchedSessionBranch?.nombre || sessionBranchName);
       setLockModeUI('NINGUNO');
       patternNodes = [];
       renderClientPattern();
@@ -1000,7 +990,7 @@ export async function renderRecepcionView(container, session) {
 
     if (sumCliente) {
       const nameVal = String(clientNameInput?.value || '').trim();
-      const baseType = clientType === 'SUCURSAL' ? branchSelect?.value || 'Sucursal' : 'Público';
+      const baseType = clientType === 'SUCURSAL' ? branchSelect?.value || sessionBranchName || 'Sucursal' : 'Público';
       sumCliente.textContent = nameVal ? `${baseType} · ${nameVal}` : baseType;
     }
 
@@ -1299,14 +1289,17 @@ export async function renderRecepcionView(container, session) {
       btnSucursal.className = clientType === 'SUCURSAL' ? 'btn btn-primary btn-sm' : 'btn btn-secondary btn-sm';
     }
     branchWrap?.classList.toggle('hidden', clientType !== 'SUCURSAL');
-    if (clientType === 'SUCURSAL' && branchSelect && branchName) {
-      branchSelect.value = branchName;
+    if (clientType === 'SUCURSAL' && branchSelect) {
+      const targetBranch = branchName || matchedSessionBranch?.nombre || '';
+      if (targetBranch) {
+        branchSelect.value = targetBranch;
+      }
     }
     updateSectionSummaries();
   };
 
   const hydrateFormFromData = (data = {}) => {
-    setClientTypeUI(data.tipoCliente || 'PUBLICO', data.sucursalAliada || '');
+    setClientTypeUI(data.tipoCliente || (isAllySession ? 'SUCURSAL' : 'PUBLICO'), data.sucursalAliada || '');
     if (clientNameInput) clientNameInput.value = data.clienteNombre || '';
     if (clientPhoneInput) clientPhoneInput.value = data.clienteTelefono || '';
 
@@ -1426,26 +1419,30 @@ export async function renderRecepcionView(container, session) {
     renderClientPattern();
   };
 
-  patternBoard?.addEventListener('pointerdown', (e) => {
+  const handlePointerDown = (e) => {
     const nodeBtn = e.target.closest('[data-rec-node]');
     if (!nodeBtn) return;
     patternNodes = [];
     isDrawingPattern = true;
     addClientPatternNode(Number(nodeBtn.getAttribute('data-rec-node')));
-  });
+  };
 
-  patternBoard?.addEventListener('pointermove', (e) => {
+  const handlePointerMove = (e) => {
     if (!isDrawingPattern) return;
     const elem = document.elementFromPoint(e.clientX, e.clientY);
     const nodeBtn = elem?.closest?.('[data-rec-node]');
     if (nodeBtn) {
       addClientPatternNode(Number(nodeBtn.getAttribute('data-rec-node')));
     }
-  });
+  };
 
-  window.addEventListener('pointerup', () => {
+  const handlePointerUp = () => {
     isDrawingPattern = false;
-  });
+  };
+
+  patternBoard?.addEventListener('pointerdown', handlePointerDown);
+  patternBoard?.addEventListener('pointermove', handlePointerMove);
+  window.addEventListener('pointerup', handlePointerUp);
 
   container.querySelector('#rec-pattern-clear')?.addEventListener('click', () => {
     patternNodes = [];
@@ -1490,6 +1487,8 @@ export async function renderRecepcionView(container, session) {
           'info'
         );
       } catch (_) {}
+    } else if (isAllySession && branchSelect) {
+      setClientTypeUI('SUCURSAL', matchedSessionBranch?.nombre || sessionBranchName);
     }
   }
 
@@ -1504,48 +1503,51 @@ export async function renderRecepcionView(container, session) {
     });
   }
 
-  mountInventoryQuickPicker({
-    fabTitle: 'Agregar pieza desde inventario (descuenta al guardar orden)',
-    subtitle: 'Se descontará al guardar la orden',
-    actionLabel: '+ Usar (1)',
-    requireStock: true,
-    onSelect: (part) => {
-      const refCost = Math.max(0, Number(part.costoCompra ?? part.precioPublico ?? 0) || 0);
-      const salePrice = Math.max(0, Number(part.precioPublico ?? refCost) || 0);
+  if (!isAllySession) {
+    mountInventoryQuickPicker({
+      fabTitle: 'Agregar pieza desde inventario (descuenta al guardar orden)',
+      subtitle: 'Se descontará al guardar la orden',
+      actionLabel: '+ Usar (1)',
+      requireStock: true,
+      onSelect: (part) => {
+        const refCost = Math.max(0, Number(part.costoCompra ?? part.precioPublico ?? 0) || 0);
+        const salePrice = Math.max(0, Number(part.precioPublico ?? refCost) || 0);
 
-      if (part.kind === 'CARGA' || part.kind === 'EXTRA') {
-        setSectionCollapsed('extras', false);
-        addExtraRow({
-          label: part.nombre,
-          costo: refCost,
-          precio: salePrice,
-          inventoryId: part.id
-        });
-        window.RedOne?.toast?.(`Extra agregado (descuenta al guardar): ${part.nombre}`, 'success');
-        return;
-      }
+        if (part.kind === 'CARGA' || part.kind === 'EXTRA') {
+          setSectionCollapsed('extras', false);
+          addExtraRow({
+            label: part.nombre,
+            costo: refCost,
+            precio: salePrice,
+            inventoryId: part.id
+          });
+          window.RedOne?.toast?.(`Extra agregado (descuenta al guardar): ${part.nombre}`, 'success');
+          return;
+        }
 
-      setSectionCollapsed('equipo', false);
-      setSectionCollapsed('presupuesto', false);
-      if (serviceInput && !serviceInput.value.trim()) {
-        serviceInput.value = `Cambio de ${part.nombre}`;
+        setSectionCollapsed('equipo', false);
+        setSectionCollapsed('presupuesto', false);
+        if (serviceInput && !serviceInput.value.trim()) {
+          serviceInput.value = `Cambio de ${part.nombre}`;
+        }
+        if (partCostInput) {
+          partCostInput.value = Math.max(0, (Number(partCostInput.value) || 0) + refCost);
+        }
+        if (totalInput) {
+          totalInput.value = Math.max(0, (Number(totalInput.value) || 0) + salePrice);
+        }
+        selectedMainInventoryIds.push(part.id);
+        updateBalancePreview();
+        window.RedOne?.toast?.(`Pieza vinculada (descuenta al guardar): ${part.nombre}`, 'success');
       }
-      if (partCostInput) {
-        partCostInput.value = Math.max(0, (Number(partCostInput.value) || 0) + refCost);
-      }
-      if (totalInput) {
-        totalInput.value = Math.max(0, (Number(totalInput.value) || 0) + salePrice);
-      }
-      selectedMainInventoryIds.push(part.id);
-      updateBalancePreview();
-      window.RedOne?.toast?.(`Pieza vinculada (descuenta al guardar): ${part.nombre}`, 'success');
-    }
-  });
+    });
+  }
 
   if (typeof window !== 'undefined') {
     const onRouteExit = () => {
       const currentHash = String(window.location.hash || '');
       if (!currentHash.startsWith('#recepcion')) {
+        window.removeEventListener('pointerup', handlePointerUp);
         unmountInventoryQuickPicker();
         window.removeEventListener('hashchange', onRouteExit);
       }
@@ -1555,6 +1557,18 @@ export async function renderRecepcionView(container, session) {
 
   formEl?.addEventListener('submit', async (e) => {
     e.preventDefault();
+
+    const selectedBranchVal =
+      clientType === 'SUCURSAL'
+        ? String(branchSelect?.value || matchedSessionBranch?.nombre || sessionBranchName || '').trim()
+        : '';
+
+    if (clientType === 'SUCURSAL' && branches.length > 0 && !selectedBranchVal) {
+      setSectionCollapsed('cliente', false);
+      branchSelect?.focus();
+      window.RedOne?.toast?.('Selecciona la sucursal aliada antes de guardar.', 'warning');
+      return;
+    }
 
     const cleanExtras = extraItems
       .map((ex, idx) => ({
@@ -1595,9 +1609,18 @@ export async function renderRecepcionView(container, session) {
       ...cleanExtras.map((ex) => ex.inventoryId).filter(Boolean)
     ];
 
+    const isNewAllyOrder = !editingOrder && isAllySession;
+
     const payload = {
       tipoCliente: clientType,
-      sucursalAliada: clientType === 'SUCURSAL' ? branchSelect?.value || '' : '',
+      sucursalAliada: selectedBranchVal,
+      branchId: matchedSessionBranch?.id || session?.branchId || '',
+      ...(isNewAllyOrder
+        ? {
+            estado: 'POR_ENVIAR_TALLER',
+            etapaAliado: 'POR_ENVIAR'
+          }
+        : {}),
       clienteNombre: clientNameInput?.value || '',
       clienteTelefono: clientPhoneInput?.value || '',
       marca: brandInput?.value || '',
@@ -1697,7 +1720,7 @@ export async function renderRecepcionView(container, session) {
       selectedMainInventoryIds = [];
       renderExtrasList();
       renderPhotoUI('');
-      setClientTypeUI('PUBLICO');
+      setClientTypeUI(isAllySession ? 'SUCURSAL' : 'PUBLICO', matchedSessionBranch?.nombre || sessionBranchName);
       setLockModeUI('NINGUNO');
       patternNodes = [];
       renderClientPattern();

@@ -4,6 +4,8 @@
  * Archivo: js/core/app.js
  * ============================================================================
  * - Inicializa storageAdapter y la sesión activa.
+ * - Ejecuta sincronización inicial desde la nube (cloudSyncService.pullFromCloud)
+ *   para traer datos remotos actualizados al arrancar.
  * - Carga los módulos de servicios y vistas mediante importación dinámica
  *   protegida (Promise.allSettled) para evitar pantalla negra si un módulo
  *   aún está en construcción.
@@ -18,6 +20,7 @@
 
 import { storageAdapter, STORES } from '../services/storageAdapter.js';
 import { openQrScannerModal } from '../services/qrService.js';
+import { cloudSyncService } from '../services/cloudSyncService.js';
 import { getActiveSession, logoutSession, renderLoginGate } from './auth.js';
 import { isAdmin, isAllyStore, isCounterModeActive, toggleCounterMode } from './permissions.js';
 import { navigateTo, resolveCurrentRoute } from './router.js';
@@ -400,6 +403,13 @@ async function bootstrapRedOne() {
   };
 
   await storageAdapter.init();
+
+  try {
+    await cloudSyncService.pullFromCloud({ force: true });
+  } catch (err) {
+    console.info('[RedOne] Sync inicial en nube omitida o sin conexión:', err?.message || err);
+  }
+
   await loadSystemModulesSafely();
   applyWorkshopThemeAndLabels(null);
 

@@ -10,12 +10,11 @@
  *      casillas de accesorios Con SIM / Con Micro SD / Con Funda / Con Cable,
  *      ticket trasero limpio y aviso inmediato por WhatsApp).
  *   2) Por Enviar a RedOne (equipos recibidos en la tienda en espera de
- *      recolección).
- *   3) Recibidos / Seguimiento (equipos en taller, listos y equipos ya
- *      entregados/recibidos en la tienda aliada, con informe detallado de
- *      piezas/insumos, mano de obra, total a pagar en MXN y etiqueta
- *      POR PAGAR / PAGADO sincronizada en tiempo real).
- * - Marca limpia: RedOne (sin R1).
+ *      recolección / recepción en taller).
+ *   3) Recibidos / Seguimiento (equipos ya recibidos o en taller de RedOne,
+ *      listos y entregados en tienda, con informe detallado de piezas/insumos,
+ *      mano de obra, total a pagar en MXN y etiqueta POR PAGAR / PAGADO).
+ * - Marca limpia: RedOne (sin R1) · Moneda: Pesos Mexicanos ($0.00 MXN).
  */
 
 import { registerRoute } from '../../core/router.js';
@@ -185,7 +184,7 @@ function buildNewEquipmentWhatsAppMessage(order) {
     `• *Accesorios:* ${accSummary}`,
     order.estadoFisico ? `• *Notas:* ${order.estadoFisico}` : '',
     ``,
-    `El equipo ya está registrado y *en espera para recolección* hacia el taller RedOne.`
+    `El equipo ya está registrado y *por recibir* en el taller RedOne.`
   ]
     .filter(Boolean)
     .join('\n');
@@ -209,11 +208,11 @@ export async function renderAliadosView(container, session = {}) {
 
   const activeBranchName = isAllySession
     ? (session.branchName || session.name || 'Tienda Aliada')
-    : (allBranches[0]?.nombre || 'iShop 1');
+    : (allBranches[0]?.nombre || 'Tienda Aliada');
 
   const state = {
-    activeTab: 'recepcion', // 'recepcion' | 'por_enviar' | 'recibidos'
-    recibidosSubFilter: 'TODOS', // 'TODOS' | 'POR_PAGAR' | 'RECIBIDOS' | 'PAGADOS'
+    activeTab: 'recepcion',
+    recibidosSubFilter: 'TODOS',
     selectedBranchName: activeBranchName,
     folioTienda: '',
     recibidoPor: '',
@@ -222,8 +221,8 @@ export async function renderAliadosView(container, session = {}) {
     modelo: '',
     selectedRepair: 'Cambio de Pantalla',
     customRepair: '',
-    calidadPantalla: 'INCELL', // 'INCELL' | 'AMOLED'
-    unlockType: 'NINGUNO', // 'NINGUNO' | 'PIN' | 'PATRON'
+    calidadPantalla: 'INCELL',
+    unlockType: 'NINGUNO',
     pinCode: '',
     patternNodes: [],
     accesorios: {
@@ -241,6 +240,11 @@ export async function renderAliadosView(container, session = {}) {
   let isDrawingPattern = false;
 
   async function loadBranchOrders() {
+    if (cloudSyncService?.isEnabled?.()) {
+      try {
+        await cloudSyncService.pullRemoteChanges();
+      } catch (_err) {}
+    }
     const allOrders = await storageAdapter.getAll(STORES.ORDERS);
     return allOrders
       .filter((o) => {
@@ -254,7 +258,12 @@ export async function renderAliadosView(container, session = {}) {
 
   function isPendingPickupByRedOne(order) {
     const st = String(order?.estado || '').toUpperCase();
-    return st === 'POR_ENVIAR_TALLER' || order?.etapaAliado === 'POR_ENVIAR';
+    return (
+      st === 'POR_ENVIAR_TALLER' ||
+      st === 'POR_RECIBIR_TALLER' ||
+      st === 'POR_RECIBIR' ||
+      order?.etapaAliado === 'POR_ENVIAR'
+    );
   }
 
   function isReadyForAllyReturn(order) {
@@ -313,7 +322,7 @@ export async function renderAliadosView(container, session = {}) {
         ${
           state.unlockType === 'PIN'
             ? `
-          <div class="rounded-2xl border p-3.5 space-y-2" style="background:#11141B;border-color:#2B313E;">
+          <div class="rounded-2xl border p-3.5 space-y-2" style="background:var(--bg-input);border-color:var(--border-subtle);">
             <label for="ally-device-pin" class="form-label">
               <span>Escribe el PIN o Contraseña del teléfono</span>
             </label>
@@ -333,12 +342,12 @@ export async function renderAliadosView(container, session = {}) {
         ${
           state.unlockType === 'PATRON'
             ? `
-          <div class="rounded-2xl border p-4 space-y-3" style="background:#11141B;border-color:#2B313E;">
+          <div class="rounded-2xl border p-4 space-y-3" style="background:var(--bg-input);border-color:var(--border-subtle);">
             <div class="flex flex-wrap items-center justify-between gap-2">
-              <span class="text-xs text-slate-300 font-bold">
+              <span class="text-xs font-bold" style="color:var(--text-secondary);">
                 Dibuja el patrón (en el ticket saldrá en números):
               </span>
-              <span id="ally-pattern-numeric-badge" class="badge badge-folio font-mono text-xs text-white">
+              <span id="ally-pattern-numeric-badge" class="badge badge-folio font-mono text-xs" style="color:var(--text-primary);">
                 ${escapeHtml(patternNumericText)}
               </span>
             </div>
@@ -348,7 +357,7 @@ export async function renderAliadosView(container, session = {}) {
               role="group"
               aria-label="Tablero de patrón 3x3 numerado del 1 al 9"
               class="mx-auto rounded-2xl border p-4"
-              style="position:relative;width:15.5rem;height:15.5rem;background:#0B0E14;border-color:#2B313E;user-select:none;touch-action:none;"
+              style="position:relative;width:15.5rem;height:15.5rem;background:var(--bg-card);border-color:var(--border-subtle);user-select:none;touch-action:none;"
             >
               <svg
                 id="ally-unlock-pattern-svg"
@@ -379,11 +388,11 @@ export async function renderAliadosView(container, session = {}) {
                         aria-label="Nodo ${n}"
                         class="rounded-full font-mono font-black text-xs"
                         style="width:2.85rem;height:2.85rem;border:2px solid ${
-                          isSelected ? 'var(--theme-accent, #EF4444)' : '#2B313E'
+                          isSelected ? 'var(--theme-accent, #EF4444)' : 'var(--border-subtle)'
                         };background:${
-                      isSelected ? 'var(--theme-accent-soft, rgba(239,68,68,0.2))' : '#181C24'
+                      isSelected ? 'var(--theme-accent-soft, rgba(239,68,68,0.2))' : 'var(--bg-input)'
                     };color:${
-                      isSelected ? '#FFFFFF' : '#94A3B8'
+                      isSelected ? 'var(--text-primary)' : 'var(--text-muted)'
                     };display:flex;align-items:center;justify-content:center;cursor:pointer;transform:${
                       isSelected ? 'scale(1.1)' : 'scale(1)'
                     };transition:transform 0.12s ease;"
@@ -396,7 +405,7 @@ export async function renderAliadosView(container, session = {}) {
               </div>
             </div>
 
-            <div class="flex items-center justify-between text-xs text-slate-400">
+            <div class="flex items-center justify-between text-xs" style="color:var(--text-muted);">
               <span>Desliza el dedo o toca los puntos en orden (1 al 9)</span>
               <button type="button" id="ally-pattern-clear-btn" class="btn btn-secondary btn-sm">
                 <i class="fa-solid fa-rotate-left" aria-hidden="true"></i>
@@ -418,13 +427,14 @@ export async function renderAliadosView(container, session = {}) {
       ? `
         <div class="form-group">
           <label class="form-label"><span>Tienda Aliada</span></label>
-          <div class="form-input font-extrabold flex items-center gap-2" style="background:rgba(255,255,255,0.03);">
+          <div class="form-input font-extrabold flex items-center gap-2" style="background:var(--bg-input);">
             <i class="fa-solid fa-store theme-text" aria-hidden="true"></i>
             <span>${escapeHtml(state.selectedBranchName)}</span>
           </div>
         </div>
       `
-      : `
+      : allBranches.length > 0
+      ? `
         <div class="form-group">
           <label for="ally-branch-select" class="form-label"><span>Tienda Aliada</span></label>
           <select id="ally-branch-select" class="form-select font-bold">
@@ -438,6 +448,18 @@ export async function renderAliadosView(container, session = {}) {
               .join('')}
           </select>
         </div>
+      `
+      : `
+        <div class="form-group">
+          <label for="ally-branch-input" class="form-label"><span>Tienda Aliada</span></label>
+          <input
+            type="text"
+            id="ally-branch-input"
+            class="form-input font-bold"
+            value="${escapeHtml(state.selectedBranchName)}"
+            placeholder="Nombre de tienda aliada"
+          />
+        </div>
       `;
 
     const lastSavedHtml = state.lastSavedOrder
@@ -449,10 +471,10 @@ export async function renderAliadosView(container, session = {}) {
                 <i class="fa-solid fa-circle-check mr-1" aria-hidden="true"></i>
                 Equipo Registrado · Folio Tienda: ${escapeHtml(state.lastSavedOrder.folioTienda || 'S/F')}
               </span>
-              <p class="text-sm font-extrabold text-white" style="margin:2px 0 0;">
+              <p class="text-sm font-extrabold" style="margin:2px 0 0;color:var(--text-primary);">
                 ${escapeHtml(state.lastSavedOrder.equipoCompleto)} — ${escapeHtml(state.lastSavedOrder.servicioSolicitado)}
               </p>
-              <p class="text-xs text-slate-300" style="margin:2px 0 0;">
+              <p class="text-xs" style="margin:2px 0 0;color:var(--text-secondary);">
                 Desbloqueo: <strong>${escapeHtml(formatUnlockSummary(state.lastSavedOrder))}</strong> ·
                 Accesorios: <strong>${escapeHtml(buildAccessoriesText(state.lastSavedOrder.accesoriosAliados))}</strong>
               </p>
@@ -481,15 +503,14 @@ export async function renderAliadosView(container, session = {}) {
               <i class="fa-solid fa-clipboard-check theme-text" aria-hidden="true"></i>
               <span>Nueva Recepción de Equipo · ${escapeHtml(state.selectedBranchName)}</span>
             </h2>
-            <p class="text-xs text-slate-400" style="margin:2px 0 0;">
-              Llenado rápido por tarjetas · Imprime la etiqueta trasera y avisa por WhatsApp para recolección.
+            <p class="text-xs" style="margin:2px 0 0;color:var(--text-muted);">
+              Llenado rápido por tarjetas · Notifica a RedOne para recepción y avisa por WhatsApp.
             </p>
           </div>
         </div>
 
         ${lastSavedHtml}
 
-        <!-- Fila 1: Tienda, Folio de la Tienda Aliada y Quién Recibe -->
         <div class="grid grid-cols-1 md:grid-cols-3 gap-3.5">
           ${branchFieldHtml}
 
@@ -502,7 +523,7 @@ export async function renderAliadosView(container, session = {}) {
               id="ally-folio-tienda"
               class="form-input form-input-mono font-bold"
               maxlength="40"
-              placeholder="Ej. ISH-045"
+              placeholder="Ej. FOL-045"
               value="${escapeHtml(state.folioTienda)}"
               required
             />
@@ -524,7 +545,6 @@ export async function renderAliadosView(container, session = {}) {
           </div>
         </div>
 
-        <!-- Paso 2: Selección Rápida de Marca por Tarjetas -->
         <div class="form-group">
           <span class="form-label">Marca del Equipo *</span>
           <div class="grid grid-cols-2 sm:grid-cols-4 gap-2" role="group" aria-label="Marca del equipo">
@@ -563,7 +583,6 @@ export async function renderAliadosView(container, session = {}) {
           }
         </div>
 
-        <!-- Paso 3: Modelo del Teléfono -->
         <div class="form-group">
           <label for="ally-modelo" class="form-label">
             <span>Modelo del Teléfono *</span>
@@ -579,7 +598,6 @@ export async function renderAliadosView(container, session = {}) {
           />
         </div>
 
-        <!-- Paso 4: Falla o Reparación por Tarjetas -->
         <div class="form-group">
           <span class="form-label">Falla o Reparación a Realizar *</span>
           <div class="grid grid-cols-2 sm:grid-cols-3 gap-2" role="group" aria-label="Tipo de reparación">
@@ -618,12 +636,11 @@ export async function renderAliadosView(container, session = {}) {
           }
         </div>
 
-        <!-- Selector Condicional INCELL vs AMOLED cuando se elige Cambio de Pantalla -->
         ${
           isScreenRepair
             ? `
-          <div class="rounded-2xl border p-3.5 space-y-2.5" style="background:#11141B;border-color:var(--theme-accent);">
-            <span class="form-label" style="color:#FFFFFF;">
+          <div class="rounded-2xl border p-3.5 space-y-2.5" style="background:var(--bg-input);border-color:var(--theme-accent);">
+            <span class="form-label" style="color:var(--text-primary);">
               <span>Calidad de Pantalla Solicitada *</span>
             </span>
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -656,10 +673,8 @@ export async function renderAliadosView(container, session = {}) {
             : ''
         }
 
-        <!-- Paso 5: Desbloqueo del Equipo (PIN o Patrón 3x3 en números) -->
         ${renderUnlockSectionHtml()}
 
-        <!-- Paso 6: Casillas Explícitas de Accesorios Recibidos (Aparecen en el Ticket Trasero) -->
         <div class="form-group">
           <span class="form-label">
             <span>Accesorios Incluidos en el Equipo (marca los que SÍ vienen)</span>
@@ -687,7 +702,6 @@ export async function renderAliadosView(container, session = {}) {
           </div>
         </div>
 
-        <!-- Paso 7: Notas del Estado Físico -->
         <div class="form-group">
           <label for="ally-notas" class="form-label">
             <span>Notas del Estado Físico / Observaciones</span>
@@ -702,9 +716,8 @@ export async function renderAliadosView(container, session = {}) {
           />
         </div>
 
-        <!-- Opciones de Impresión y Botones de Acción -->
-        <div class="flex flex-wrap items-center justify-between gap-3 pt-2 border-t">
-          <label class="inline-flex items-center gap-2 text-xs font-bold text-slate-300 cursor-pointer">
+        <div class="flex flex-wrap items-center justify-between gap-3 pt-2 border-t" style="border-color:var(--border-subtle);">
+          <label class="inline-flex items-center gap-2 text-xs font-bold cursor-pointer" style="color:var(--text-secondary);">
             <input
               type="checkbox"
               id="ally-print-on-save"
@@ -758,19 +771,19 @@ export async function renderAliadosView(container, session = {}) {
     }, 0);
 
     const sectionTitle = isToSendMode
-      ? 'Equipos Por Enviar a RedOne (En espera de recolección)'
+      ? 'Equipos Por Enviar a RedOne (En espera de recepción en taller)'
       : 'Equipos Recibidos / En Taller de RedOne';
     const sectionSubtitle = isToSendMode
-      ? 'Equipos ya recibidos en esta tienda esperando que RedOne pase a recogerlos.'
-      : 'Consulta equipos en taller, listos y los ya recibidos en tienda con su informe de piezas, mano de obra y estado de pago.';
+      ? 'Equipos registrados en esta tienda que ya aparecen en RedOne como pendientes por recibir.'
+      : 'Consulta equipos recibidos/en taller de RedOne, listos y entregados con su informe de piezas, mano de obra y estado de pago.';
 
     const cardsHtml =
       filtered.length === 0
         ? `
-          <div class="rounded-2xl border p-8 text-center text-xs text-slate-400" style="border-style:dashed;">
+          <div class="rounded-2xl border p-8 text-center text-xs" style="border-style:dashed;border-color:var(--border-subtle);color:var(--text-muted);background:var(--bg-input);">
             ${
               isToSendMode
-                ? 'No hay equipos pendientes por enviar a RedOne en este momento.'
+                ? 'No hay equipos pendientes por recibir en RedOne en este momento.'
                 : 'No hay equipos recibidos o en seguimiento con este filtro.'
             }
           </div>
@@ -792,22 +805,22 @@ export async function renderAliadosView(container, session = {}) {
                   ? `<span class="badge badge-folio font-mono">${escapeHtml(order.calidadPantalla)}</span>`
                   : '';
 
-              let statusBadge = `<span class="badge" style="background:rgba(245,158,11,0.16);color:#FCD34D;border:1px solid rgba(245,158,11,0.4);">En Espera de Recolección</span>`;
+              let statusBadge = `<span class="badge" style="background:rgba(245,158,11,0.16);color:#D97706;border:1px solid rgba(245,158,11,0.4);">Por Recibir en RedOne</span>`;
               let paymentBadge = '';
 
               if (!isToSendMode) {
                 if (isDelivered) {
-                  statusBadge = `<span class="badge" style="background:rgba(16,185,129,0.2);color:#6EE7B7;border:1px solid rgba(16,185,129,0.5);"><i class="fa-solid fa-check-double mr-1"></i>RECIBIDO EN TIENDA</span>`;
+                  statusBadge = `<span class="badge" style="background:rgba(16,185,129,0.2);color:#059669;border:1px solid rgba(16,185,129,0.5);"><i class="fa-solid fa-check-double mr-1"></i>RECIBIDO EN TIENDA</span>`;
                 } else if (isReady) {
-                  statusBadge = `<span class="badge" style="background:rgba(16,185,129,0.2);color:#6EE7B7;border:1px solid rgba(16,185,129,0.5);">¡LISTO / REPARADO!</span>`;
+                  statusBadge = `<span class="badge" style="background:rgba(16,185,129,0.2);color:#059669;border:1px solid rgba(16,185,129,0.5);">¡LISTO / REPARADO!</span>`;
                 } else {
-                  statusBadge = `<span class="badge" style="background:rgba(56,189,248,0.16);color:#7DD3FC;border:1px solid rgba(56,189,248,0.4);">En Reparación en RedOne</span>`;
+                  statusBadge = `<span class="badge" style="background:rgba(2,132,199,0.14);color:#0284C7;border:1px solid rgba(2,132,199,0.38);">Recibido / En Taller RedOne</span>`;
                 }
 
                 if (totalToPay > 0 || isDelivered) {
                   paymentBadge = isPaid
-                    ? `<span class="badge" style="background:rgba(16,185,129,0.22);color:#34D399;border:1px solid rgba(16,185,129,0.55);font-weight:900;">● PAGADO</span>`
-                    : `<span class="badge" style="background:rgba(245,158,11,0.22);color:#FBBF24;border:1px solid rgba(245,158,11,0.55);font-weight:900;">● POR PAGAR</span>`;
+                    ? `<span class="badge" style="background:rgba(16,185,129,0.22);color:#059669;border:1px solid rgba(16,185,129,0.55);font-weight:900;">● PAGADO</span>`
+                    : `<span class="badge" style="background:rgba(245,158,11,0.22);color:#D97706;border:1px solid rgba(245,158,11,0.55);font-weight:900;">● POR PAGAR</span>`;
                 }
               }
 
@@ -815,42 +828,42 @@ export async function renderAliadosView(container, session = {}) {
                 ? '#10B981'
                 : isDelivered || isReady
                 ? '#F59E0B'
-                : '#2B313E';
+                : 'var(--border-subtle)';
 
               const costReportHtml =
                 !isToSendMode && (totalToPay > 0 || partsCost > 0 || laborCost > 0 || isDelivered)
                   ? `
-                    <div class="rounded-xl border p-3 space-y-1.5 text-xs" style="background:#0B0E14;border-color:${
-                      isPaid ? 'rgba(16,185,129,0.4)' : 'rgba(245,158,11,0.4)'
+                    <div class="rounded-xl border p-3 space-y-1.5 text-xs" style="background:var(--bg-card);border-color:${
+                      isPaid ? 'rgba(16,185,129,0.45)' : 'rgba(245,158,11,0.45)'
                     };">
-                      <div class="flex flex-wrap items-center justify-between gap-2 border-b pb-1.5" style="border-color:#232834;">
-                        <span class="font-extrabold text-white">
+                      <div class="flex flex-wrap items-center justify-between gap-2 border-b pb-1.5" style="border-color:var(--border-subtle);">
+                        <span class="font-extrabold" style="color:var(--text-primary);">
                           <i class="fa-solid fa-file-invoice-dollar theme-text mr-1" aria-hidden="true"></i>
                           Informe de Reparación y Cobro RedOne
                         </span>
-                        <span class="font-mono font-black text-sm ${isPaid ? 'text-emerald-400' : 'text-amber-300'}">
+                        <span class="font-mono font-black text-sm ${isPaid ? 'text-emerald-500' : 'text-amber-500'}">
                           ${escapeHtml(formatMXN(totalToPay))}
                         </span>
                       </div>
 
                       <div class="flex justify-between gap-2">
-                        <span class="text-slate-400">Piezas / Insumos:</span>
-                        <span class="text-slate-200 font-semibold text-right">${escapeHtml(suppliesDetail)}</span>
+                        <span style="color:var(--text-muted);">Piezas / Insumos:</span>
+                        <span class="font-semibold text-right" style="color:var(--text-primary);">${escapeHtml(suppliesDetail)}</span>
                       </div>
 
                       <div class="flex justify-between gap-2">
-                        <span class="text-slate-400">Costo Piezas:</span>
-                        <span class="font-mono text-slate-200">${escapeHtml(formatMXN(partsCost))}</span>
+                        <span style="color:var(--text-muted);">Costo Piezas:</span>
+                        <span class="font-mono font-semibold" style="color:var(--text-primary);">${escapeHtml(formatMXN(partsCost))}</span>
                       </div>
 
                       <div class="flex justify-between gap-2">
-                        <span class="text-slate-400">Mano de Obra:</span>
-                        <span class="font-mono text-slate-200">${escapeHtml(formatMXN(laborCost))}</span>
+                        <span style="color:var(--text-muted);">Mano de Obra:</span>
+                        <span class="font-mono font-semibold" style="color:var(--text-primary);">${escapeHtml(formatMXN(laborCost))}</span>
                       </div>
 
-                      <div class="flex justify-between gap-2 pt-1 border-t" style="border-color:#232834;">
-                        <span class="font-bold text-slate-300">${isPaid ? 'Total Liquidado:' : 'Total a Pagar a RedOne:'}</span>
-                        <span class="font-mono font-black ${isPaid ? 'text-emerald-400' : 'text-amber-400'}">
+                      <div class="flex justify-between gap-2 pt-1 border-t" style="border-color:var(--border-subtle);">
+                        <span class="font-bold" style="color:var(--text-secondary);">${isPaid ? 'Total Liquidado:' : 'Total a Pagar a RedOne:'}</span>
+                        <span class="font-mono font-black ${isPaid ? 'text-emerald-500' : 'text-amber-500'}">
                           ${escapeHtml(formatMXN(totalToPay))}
                         </span>
                       </div>
@@ -859,7 +872,7 @@ export async function renderAliadosView(container, session = {}) {
                   : '';
 
               return `
-                <article class="rounded-2xl border p-4 space-y-2.5" style="background:#11141B;border-color:${borderColor};">
+                <article class="rounded-2xl border p-4 space-y-2.5" style="background:var(--bg-input);border-color:${borderColor};">
                   <div class="flex flex-wrap items-start justify-between gap-2">
                     <div class="space-y-1 flex-1 min-w-0">
                       <div class="flex flex-wrap items-center gap-1.5">
@@ -871,29 +884,29 @@ export async function renderAliadosView(container, session = {}) {
                         ${paymentBadge}
                         ${screenBadge}
                       </div>
-                      <h3 class="text-sm font-black text-white" style="margin:4px 0 0;">
-                        ${escapeHtml(order.equipoCompleto)} — <span class="text-slate-300 font-semibold">${escapeHtml(
+                      <h3 class="text-sm font-black" style="margin:4px 0 0;color:var(--text-primary);">
+                        ${escapeHtml(order.equipoCompleto)} — <span class="font-semibold" style="color:var(--text-secondary);">${escapeHtml(
                           order.servicioSolicitado
                         )}</span>
                       </h3>
-                      <p class="text-xs text-slate-400" style="margin:0;">
-                        Recibido en tienda: <strong class="text-slate-200">${escapeHtml(formatDateTimeMX(order.createdAt))}</strong>
-                        ${order.recibidoPor ? ` · Por: <strong class="text-slate-200">${escapeHtml(order.recibidoPor)}</strong>` : ''}
+                      <p class="text-xs" style="margin:0;color:var(--text-muted);">
+                        Recibido en tienda: <strong style="color:var(--text-primary);">${escapeHtml(formatDateTimeMX(order.createdAt))}</strong>
+                        ${order.recibidoPor ? ` · Por: <strong style="color:var(--text-primary);">${escapeHtml(order.recibidoPor)}</strong>` : ''}
                         ${
                           isDelivered && order.fechaEntrega
-                            ? ` · Entregado por RedOne: <strong class="text-emerald-300">${escapeHtml(
+                            ? ` · Entregado por RedOne: <strong class="text-emerald-500">${escapeHtml(
                                 formatDateTimeMX(order.fechaEntrega)
                               )}</strong>`
                             : ''
                         }
                       </p>
-                      <p class="text-xs text-slate-300" style="margin:0;">
+                      <p class="text-xs" style="margin:0;color:var(--text-secondary);">
                         Desbloqueo: <strong>${escapeHtml(unlockSummary)}</strong> ·
                         Accesorios: <strong>${escapeHtml(accSummary)}</strong>
                       </p>
                       ${
                         order.estadoFisico
-                          ? `<p class="text-xs text-slate-400" style="margin:0;">Notas: ${escapeHtml(order.estadoFisico)}</p>`
+                          ? `<p class="text-xs" style="margin:0;color:var(--text-muted);">Notas: ${escapeHtml(order.estadoFisico)}</p>`
                           : ''
                       }
                     </div>
@@ -901,7 +914,7 @@ export async function renderAliadosView(container, session = {}) {
 
                   ${costReportHtml}
 
-                  <div class="flex flex-wrap items-center justify-end gap-2 pt-2 border-t">
+                  <div class="flex flex-wrap items-center justify-end gap-2 pt-2 border-t" style="border-color:var(--border-subtle);">
                     <button type="button" data-print-back-id="${escapeHtml(order.id)}" class="btn btn-secondary btn-sm">
                       <i class="fa-solid fa-print" aria-hidden="true"></i>
                       <span>Ticket Trasero</span>
@@ -922,18 +935,18 @@ export async function renderAliadosView(container, session = {}) {
         <div class="card-header flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 class="card-title">
-              <i class="fa-solid ${isToSendMode ? 'fa-truck-pickup text-amber-400' : 'fa-box-open text-emerald-400'}" aria-hidden="true"></i>
+              <i class="fa-solid ${isToSendMode ? 'fa-truck-pickup text-amber-500' : 'fa-box-open text-emerald-500'}" aria-hidden="true"></i>
               <span>${sectionTitle} (${filtered.length})</span>
             </h2>
-            <p class="text-xs text-slate-400" style="margin:2px 0 0;">${sectionSubtitle}</p>
+            <p class="text-xs" style="margin:2px 0 0;color:var(--text-muted);">${sectionSubtitle}</p>
           </div>
 
           ${
             !isToSendMode
               ? `
-              <div class="rounded-xl border px-3 py-2 text-right" style="background:#0B0E14;border-color:rgba(245,158,11,0.45);">
-                <span class="text-[11px] text-slate-400 block">Saldo Total Por Pagar a RedOne</span>
-                <span class="font-mono font-black text-sm text-amber-400">${escapeHtml(
+              <div class="rounded-xl border px-3 py-2 text-right" style="background:var(--bg-input);border-color:rgba(245,158,11,0.45);">
+                <span class="text-[11px] block" style="color:var(--text-muted);">Saldo Total Por Pagar a RedOne</span>
+                <span class="font-mono font-black text-sm text-amber-500">${escapeHtml(
                   formatMXN(totalPorPagarTienda)
                 )}</span>
               </div>
@@ -996,9 +1009,9 @@ export async function renderAliadosView(container, session = {}) {
     container.querySelectorAll('[data-pattern-node]').forEach((btn) => {
       const n = Number(btn.getAttribute('data-pattern-node'));
       const isSelected = state.patternNodes.includes(n);
-      btn.style.borderColor = isSelected ? 'var(--theme-accent, #EF4444)' : '#2B313E';
-      btn.style.background = isSelected ? 'var(--theme-accent-soft, rgba(239,68,68,0.2))' : '#181C24';
-      btn.style.color = isSelected ? '#FFFFFF' : '#94A3B8';
+      btn.style.borderColor = isSelected ? 'var(--theme-accent, #EF4444)' : 'var(--border-subtle)';
+      btn.style.background = isSelected ? 'var(--theme-accent-soft, rgba(239,68,68,0.2))' : 'var(--bg-input)';
+      btn.style.color = isSelected ? 'var(--text-primary)' : 'var(--text-muted)';
       btn.style.transform = isSelected ? 'scale(1.1)' : 'scale(1)';
     });
 
@@ -1032,7 +1045,6 @@ export async function renderAliadosView(container, session = {}) {
 
     container.innerHTML = `
       <div class="space-y-4">
-        <!-- Encabezado con Botón Directo de WhatsApp Siempre Visible -->
         <header class="view-header">
           <div>
             <h1 class="view-title">
@@ -1050,7 +1062,6 @@ export async function renderAliadosView(container, session = {}) {
           </button>
         </header>
 
-        <!-- Navegación Exclusiva de 3 Pestañas -->
         <nav class="grid grid-cols-1 sm:grid-cols-3 gap-2.5" aria-label="Opciones de Tienda Aliada">
           <button
             type="button"
@@ -1083,7 +1094,6 @@ export async function renderAliadosView(container, session = {}) {
           </button>
         </nav>
 
-        <!-- Contenido de la Pestaña Activa -->
         ${activePanelHtml}
       </div>
     `;
@@ -1094,6 +1104,9 @@ export async function renderAliadosView(container, session = {}) {
   function syncDraftInputs() {
     const branchSel = container.querySelector('#ally-branch-select');
     if (branchSel) state.selectedBranchName = branchSel.value;
+
+    const branchInp = container.querySelector('#ally-branch-input');
+    if (branchInp) state.selectedBranchName = branchInp.value;
 
     const folioInput = container.querySelector('#ally-folio-tienda');
     if (folioInput) state.folioTienda = folioInput.value;
@@ -1133,13 +1146,11 @@ export async function renderAliadosView(container, session = {}) {
   }
 
   function bindEvents(branchOrders) {
-    // Botón global de WhatsApp en encabezado
     container.querySelector('#ally-header-wa-btn')?.addEventListener('click', () => {
       const msg = `Hola *RedOne*, te escribimos de la tienda aliada *${state.selectedBranchName}* para seguimiento de equipos.`;
       openDirectWhatsApp(msg);
     });
 
-    // Cambio entre las 3 pestañas
     container.querySelectorAll('[data-ally-tab]').forEach((btn) => {
       btn.addEventListener('click', async () => {
         if (state.activeTab === 'recepcion') syncDraftInputs();
@@ -1149,7 +1160,6 @@ export async function renderAliadosView(container, session = {}) {
       });
     });
 
-    // Subfiltros de la pestaña 3 (Recibidos)
     container.querySelectorAll('[data-recibidos-filter]').forEach((btn) => {
       btn.addEventListener('click', async () => {
         state.recibidosSubFilter = btn.getAttribute('data-recibidos-filter') || 'TODOS';
@@ -1157,13 +1167,16 @@ export async function renderAliadosView(container, session = {}) {
       });
     });
 
-    // Selector de tienda cuando entra un Admin
     container.querySelector('#ally-branch-select')?.addEventListener('change', async (e) => {
       state.selectedBranchName = e.target.value;
       await paint();
     });
 
-    // Tarjetas de marca
+    container.querySelector('#ally-branch-input')?.addEventListener('change', async (e) => {
+      state.selectedBranchName = String(e.target.value || '').trim() || 'Tienda Aliada';
+      await paint();
+    });
+
     container.querySelectorAll('[data-brand-card]').forEach((btn) => {
       btn.addEventListener('click', async () => {
         syncDraftInputs();
@@ -1172,7 +1185,6 @@ export async function renderAliadosView(container, session = {}) {
       });
     });
 
-    // Tarjetas de reparación
     container.querySelectorAll('[data-repair-card]').forEach((btn) => {
       btn.addEventListener('click', async () => {
         syncDraftInputs();
@@ -1181,7 +1193,6 @@ export async function renderAliadosView(container, session = {}) {
       });
     });
 
-    // Tarjetas INCELL vs AMOLED
     container.querySelectorAll('[data-screen-quality]').forEach((btn) => {
       btn.addEventListener('click', async () => {
         syncDraftInputs();
@@ -1190,7 +1201,6 @@ export async function renderAliadosView(container, session = {}) {
       });
     });
 
-    // Tipo de desbloqueo (Sin bloqueo / PIN / Patrón 3x3)
     container.querySelectorAll('[data-unlock-type]').forEach((btn) => {
       btn.addEventListener('click', async () => {
         syncDraftInputs();
@@ -1199,7 +1209,6 @@ export async function renderAliadosView(container, session = {}) {
       });
     });
 
-    // Tablero interactivo de Patrón 3x3 (ratón y pantalla táctil)
     const patternBoard = container.querySelector('#ally-unlock-pattern-board');
     if (patternBoard) {
       patternBoard.addEventListener('pointerdown', (e) => {
@@ -1232,7 +1241,6 @@ export async function renderAliadosView(container, session = {}) {
       updatePatternBoardVisuals();
     });
 
-    // Resaltado visual de casillas de accesorios
     ['#ally-acc-sim', '#ally-acc-microsd', '#ally-acc-funda', '#ally-acc-cable'].forEach((selector) => {
       container.querySelector(selector)?.addEventListener('change', (e) => {
         const label = e.target.closest('label');
@@ -1240,7 +1248,6 @@ export async function renderAliadosView(container, session = {}) {
       });
     });
 
-    // Limpiar formulario
     container.querySelector('#ally-clear-form-btn')?.addEventListener('click', async () => {
       state.folioTienda = '';
       state.customBrand = '';
@@ -1256,11 +1263,11 @@ export async function renderAliadosView(container, session = {}) {
       scrollPageToTop();
     });
 
-    // Guardar recepción
     container.querySelector('#ally-recepcion-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();
       syncDraftInputs();
 
+      const branchName = String(state.selectedBranchName || '').trim();
       const folioTienda = String(state.folioTienda || '').trim();
       const recibidoPor = String(state.recibidoPor || '').trim();
       const brand =
@@ -1273,6 +1280,10 @@ export async function renderAliadosView(container, session = {}) {
           ? String(state.customRepair || '').trim()
           : String(state.selectedRepair || '').trim();
 
+      if (!branchName) {
+        notify('Indica o selecciona la tienda aliada.', 'warning');
+        return;
+      }
       if (!folioTienda) {
         notify('Escribe el número de folio de la tienda aliada.', 'warning');
         container.querySelector('#ally-folio-tienda')?.focus();
@@ -1321,9 +1332,10 @@ export async function renderAliadosView(container, session = {}) {
       const draftRecord = {
         folio: generateInternalOrderFolio(),
         tipoCliente: 'SUCURSAL',
-        sucursalAliada: state.selectedBranchName,
+        origenTiendaAliada: true,
+        sucursalAliada: branchName,
         folioTienda,
-        clienteNombre: `${state.selectedBranchName} · Fol. ${folioTienda}`,
+        clienteNombre: `${branchName} · Fol. ${folioTienda}`,
         recibidoPor,
         marca: brand,
         modelo,
@@ -1356,11 +1368,10 @@ export async function renderAliadosView(container, session = {}) {
 
       state.lastSavedOrder = orderRecord;
       notify(
-        `Equipo registrado con Folio Tienda ${folioTienda}${synced ? ' · Sincronizado' : ''}.`,
+        `Equipo registrado con Folio Tienda ${folioTienda}${synced ? ' · Sincronizado con RedOne' : ''}.`,
         'success'
       );
 
-      // Reiniciar campos del equipo conservando el nombre de quien recibe
       state.folioTienda = '';
       state.customBrand = '';
       state.modelo = '';
@@ -1379,21 +1390,18 @@ export async function renderAliadosView(container, session = {}) {
       }
     });
 
-    // Reimprimir último ticket trasero
     container.querySelector('#ally-reprint-last-btn')?.addEventListener('click', () => {
       if (state.lastSavedOrder) {
         openAllyBackTicketModal(state.lastSavedOrder);
       }
     });
 
-    // WhatsApp del último equipo registrado
     container.querySelector('#ally-wa-last-btn')?.addEventListener('click', () => {
       if (state.lastSavedOrder) {
         openDirectWhatsApp(buildNewEquipmentWhatsAppMessage(state.lastSavedOrder));
       }
     });
 
-    // Buscador en listas
     container.querySelector('#ally-orders-search')?.addEventListener('input', (e) => {
       state.searchQuery = String(e.target.value || '');
       paint().then(() => {
@@ -1406,7 +1414,6 @@ export async function renderAliadosView(container, session = {}) {
       });
     });
 
-    // Botones de ticket trasero dentro de las listas
     container.querySelectorAll('[data-print-back-id]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const id = btn.getAttribute('data-print-back-id');
@@ -1415,7 +1422,6 @@ export async function renderAliadosView(container, session = {}) {
       });
     });
 
-    // Botones de WhatsApp dentro de las listas
     container.querySelectorAll('[data-wa-order-id]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const id = btn.getAttribute('data-wa-order-id');

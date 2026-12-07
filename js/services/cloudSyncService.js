@@ -6,6 +6,8 @@
  * - Conecta RedOne (offline-first en IndexedDB / localStorage) con la Web App
  *   de Google Apps Script para persistir datos en Google Sheets y archivos
  *   (fotos de equipos, inventario, QR y tickets) en Google Drive.
+ * - Auto-sincroniza al instante en eventos clave (órdenes y ventas) y deja el
+ *   inventario en modo manual desde Configuración.
  * - Marca limpia: RedOne · Moneda: Pesos Mexicanos ($0.00 MXN).
  */
 
@@ -22,6 +24,11 @@ const SYNC_STORES = [
   STORES.CASH_MOVEMENTS,
   STORES.EMPLOYEES
 ];
+
+const AUTO_SYNC_STORES = new Set([
+  STORES.ORDERS,
+  STORES.SALES
+]);
 
 function getCloudSettings() {
   const cfg = storageAdapter.getConfig() || {};
@@ -55,6 +62,11 @@ class CloudSyncService {
       isSyncing: this.isSyncing,
       online: typeof navigator !== 'undefined' ? Boolean(navigator.onLine) : true
     };
+  }
+
+  shouldAutoSync(storeName, forceSync = false) {
+    if (forceSync) return true;
+    return AUTO_SYNC_STORES.has(storeName);
   }
 
   configure(partialCloudSync = {}) {
@@ -142,12 +154,17 @@ class CloudSyncService {
   }
 
   /**
-   * Guarda un registro localmente y, si hay conexión y sincronización activa,
-   * intenta enviarlo de inmediato a Google Sheets.
+   * Guarda un registro localmente y, si aplica auto-sincronización para el
+   * almacén (p. ej. órdenes o ventas) y hay conexión, lo envía de inmediato.
+   * El inventario permanece local hasta sincronizar manualmente desde Configuración.
    */
-  async saveAndSyncItem(storeName, item) {
+  async saveAndSyncItem(storeName, item, { forceSync = false } = {}) {
     const savedLocal = await storageAdapter.saveItem(storeName, item);
     const status = this.getStatus();
+
+    if (!this.shouldAutoSync(storeName, forceSync)) {
+      return { record: savedLocal, synced: false, queued: true, manualOnly: true };
+    }
 
     if (!status.enabled || !status.appsScriptUrl || !status.online) {
       return { record: savedLocal, synced: false, queued: true };
@@ -179,6 +196,52 @@ class CloudSyncService {
     }
 
     return { record: savedLocal, synced: false, queued: true };
+  }
+
+  /**
+   * Elimina un registro localmente y, si aplica auto-sincronización (p. ej.
+   * eliminar una orden o venta), envía la eliminación a Google Sheets.
+   */
+  async deleteAndSyncItem(storeName, id, { forceSync = false } = {}) {
+    const deletedLocal = await storageAdapter.deleteItem(storeName, id);
+    const status = this.getStatus();
+
+    if (!deletedLocal) {
+      return { deleted: false, synced: false };
+    }
+
+    if (!this.shouldAutoSync(storeName, forceSync)) {
+      return { deleted: true, synced: false, manualOnly: true };
+    }
+
+    if (!status.enabled || !status.appsScriptUrl || !status.online) {
+      return { deleted: true, synced: false, queued: true };
+    }
+
+    try {
+      const res = await fetch(status.appsScriptUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({
+          action: 'deleteItem',
+          store: storeName,
+          id
+        })
+      });
+
+      if (!res.ok) {
+        return { deleted: true, synced: false, queued: true };
+      }
+
+      const data = await res.json();
+      if (data && data.ok === true) {
+        return { deleted: true, synced: true, queued: false };
+      }
+    } catch (_err) {
+      // Si falla la red, ya quedó eliminado localmente
+    }
+
+    return { deleted: true, synced: false, queued: true };
   }
 
   /**

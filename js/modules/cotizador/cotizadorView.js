@@ -86,6 +86,14 @@ export async function renderCotizadorView(container, session) {
   let extrasList = [];
   let selectedQuoteInventoryIds = [];
 
+  const addQuoteInventoryId = (invId) => {
+    const cleanId = String(invId || '').trim();
+    if (!cleanId) return;
+    if (!selectedQuoteInventoryIds.includes(cleanId)) {
+      selectedQuoteInventoryIds.push(cleanId);
+    }
+  };
+
   const allCotSectionKeys = [
     'tipo',
     'cliente',
@@ -494,7 +502,6 @@ export async function renderCotizadorView(container, session) {
 
   container.innerHTML = `
     <div class="space-y-4">
-      <!-- ENCABEZADO -->
       <div class="view-header">
         <div>
           <h2 class="view-title">
@@ -521,7 +528,6 @@ export async function renderCotizadorView(container, session) {
         </div>
       </div>
 
-      <!-- TARJETA 1 (ABIERTA POR DEFECTO): TIPO DE EQUIPO -->
       <div class="card card-accent cot-section-box" data-cot-section="tipo">
         <button type="button" class="cot-section-toggle" data-toggle-cot-section="tipo" aria-expanded="true">
           <span class="card-title" style="margin:0;">
@@ -542,7 +548,6 @@ export async function renderCotizadorView(container, session) {
         </div>
       </div>
 
-      <!-- TARJETA 2 (CONTRAÍDA POR DEFECTO): DATOS DEL CLIENTE -->
       <div class="card cot-section-box is-collapsed" data-cot-section="cliente">
         <button type="button" class="cot-section-toggle" data-toggle-cot-section="cliente" aria-expanded="false">
           <span class="card-title" style="margin:0;">
@@ -570,7 +575,6 @@ export async function renderCotizadorView(container, session) {
         </div>
       </div>
 
-      <!-- TARJETA 3 (CONTRAÍDA POR DEFECTO): SOLO DATOS DEL EQUIPO Y TIEMPO ESTIMADO -->
       <div class="card cot-section-box is-collapsed" data-cot-section="equipo">
         <button type="button" class="cot-section-toggle" data-toggle-cot-section="equipo" aria-expanded="false">
           <span class="card-title" style="margin:0;">
@@ -605,7 +609,6 @@ export async function renderCotizadorView(container, session) {
         </div>
       </div>
 
-      <!-- TARJETA PLATAFORMA Y GAMA (DESPLEGADA POR DEFECTO EN CELULARES) -->
       <div id="cot-mobile-platform-section" class="card card-accent cot-section-box" data-cot-section="plataforma">
         <button type="button" class="cot-section-toggle" data-toggle-cot-section="plataforma" aria-expanded="true">
           <span class="card-title" style="margin:0;">
@@ -647,7 +650,6 @@ export async function renderCotizadorView(container, session) {
         </div>
       </div>
 
-      <!-- OPCIONES DE COTIZACIÓN / SERVICIO -->
       <div class="card cot-section-box is-collapsed" data-cot-section="opciones">
         <button type="button" class="cot-section-toggle" data-toggle-cot-section="opciones" aria-expanded="false">
           <span class="card-title" style="margin:0;">
@@ -842,7 +844,6 @@ export async function renderCotizadorView(container, session) {
         </div>
       </div>
 
-      <!-- EXTRAS DE REPARACIÓN -->
       <div class="card cot-section-box is-collapsed" data-cot-section="extras">
         <button type="button" class="cot-section-toggle" data-toggle-cot-section="extras" aria-expanded="false">
           <span class="card-title" style="margin:0;">
@@ -870,7 +871,6 @@ export async function renderCotizadorView(container, session) {
         </div>
       </div>
 
-      <!-- DESCUENTO GENERAL Y GARANTÍA -->
       <div class="card cot-section-box is-collapsed" data-cot-section="descuento">
         <button type="button" class="cot-section-toggle" data-toggle-cot-section="descuento" aria-expanded="false">
           <span class="card-title" style="margin:0;">
@@ -917,7 +917,6 @@ export async function renderCotizadorView(container, session) {
         </div>
       </div>
 
-      <!-- RESUMEN FINAL Y PASAR A RECEPCIÓN (DESPLEGADA POR DEFECTO) -->
       <div class="card card-accent cot-section-box" data-cot-section="resumen">
         <button type="button" class="cot-section-toggle" data-toggle-cot-section="resumen" aria-expanded="true">
           <span class="card-title" style="margin:0;">
@@ -979,7 +978,6 @@ export async function renderCotizadorView(container, session) {
         </div>
       </div>
 
-      <!-- PRESUPUESTOS GUARDADOS -->
       <div class="card cot-section-box is-collapsed" data-cot-section="historial">
         <button type="button" class="cot-section-toggle" data-toggle-cot-section="historial" aria-expanded="false">
           <span class="card-title" style="margin:0;">
@@ -999,7 +997,6 @@ export async function renderCotizadorView(container, session) {
     </div>
   `;
 
-  // --- Acordeones y Expandir / Contraer todo ---
   container.querySelectorAll('[data-toggle-cot-section]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const secKey = btn.getAttribute('data-toggle-cot-section');
@@ -1018,7 +1015,6 @@ export async function renderCotizadorView(container, session) {
     syncSectionCollapseState();
   });
 
-  // --- Autodetección de plataforma Apple si escribe iPhone/Apple en Celulares ---
   const brandInput = container.querySelector('#cot-brand');
   const modelInput = container.querySelector('#cot-model');
   const laborInput = container.querySelector('#cot-labor');
@@ -1173,7 +1169,6 @@ export async function renderCotizadorView(container, session) {
     enviarCotizacionARecepcion(computeQuoteState(), 'GENERAL');
   });
 
-  // --- Cuadrito Flotante de Inventario Rápido (usa Precio Público, conserva ID para descontar en Recepción) ---
   mountInventoryQuickPicker({
     fabTitle: 'Consultar / Agregar pieza del inventario a cotización',
     subtitle: 'Cotizar pieza con Precio Público (descuenta al guardar orden)',
@@ -1192,7 +1187,7 @@ export async function renderCotizadorView(container, session) {
           const incellInp = container.querySelector('#cot-cost-incell');
           if (incellInp) incellInp.value = publicPrice;
         }
-        if (part.id) selectedQuoteInventoryIds.push(part.id);
+        addQuoteInventoryId(part.id);
         recalculateUI();
         window.RedOne?.toast?.(
           `Aplicado a ${part.kindLabel} (${formatMXN(publicPrice)}): ${part.nombre}`,
@@ -1207,7 +1202,7 @@ export async function renderCotizadorView(container, session) {
         const costInp = container.querySelector('#cot-gen-cost');
         if (srvInp && !srvInp.value.trim()) srvInp.value = part.nombre;
         if (costInp) costInp.value = publicPrice;
-        if (part.id) selectedQuoteInventoryIds.push(part.id);
+        addQuoteInventoryId(part.id);
         recalculateUI();
         window.RedOne?.toast?.(
           `Agregado al servicio (${formatMXN(publicPrice)}): ${part.nombre}`,
@@ -1221,7 +1216,7 @@ export async function renderCotizadorView(container, session) {
         concepto: part.nombre,
         costoRefaccion: refCost,
         manoObra: publicPrice,
-        inventoryId: part.id || ''
+        inventoryId: part.id ? String(part.id).trim() : ''
       });
       refreshUnlimitedExtrasCards();
       recalculateUI();

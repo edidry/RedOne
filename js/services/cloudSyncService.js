@@ -6,8 +6,9 @@
  * - Conecta RedOne (offline-first en IndexedDB / localStorage) con la Web App
  *   de Google Apps Script para persistir datos en Google Sheets y archivos
  *   (fotos de equipos, inventario, QR y tickets) en Google Drive.
- * - Auto-sincroniza al instante en eventos clave (órdenes, ventas y cambios
- *   de tiendas aliadas) y deja el inventario en modo manual desde Configuración.
+ * - Sincroniza colecciones operativas, tiendas aliadas (branches_config) y
+ *   ajustes de configuración (config_settings), dejando el inventario en modo
+ *   manual desde Configuración.
  * - Marca limpia: RedOne · Moneda: Pesos Mexicanos ($0.00 MXN).
  */
 
@@ -75,7 +76,8 @@ class CloudSyncService {
     return AUTO_SYNC_STORES.has(storeName);
   }
 
-  configure(partialCloudSync = {}) {
+  configure(partialCloudSync = {}, options = {}) {
+    const { markDirty = false, triggerSync = false } = options;
     const current = getCloudSettings();
     const nextCloud = {
       ...current,
@@ -89,7 +91,7 @@ class CloudSyncService {
           ? String(partialCloudSync.googleDriveFolderId || '').trim()
           : current.googleDriveFolderId
     };
-    storageAdapter.saveConfig({ cloudSync: nextCloud });
+    storageAdapter.saveConfig({ cloudSync: nextCloud }, { markDirty, triggerSync });
     return this.getStatus();
   }
 
@@ -155,21 +157,58 @@ class CloudSyncService {
     return data.file;
   }
 
+  async syncConfigNow(customConfig = null) {
+    const status = this.getStatus();
+    const cfg = customConfig || storageAdapter.getConfig() || {};
+    const configRecord = {
+      ...cfg,
+      id: 'main_config',
+      configUpdatedAt: cfg.configUpdatedAt || new Date().toISOString()
+    };
+
+    if (!status.enabled || !status.appsScriptUrl || !status.online) {
+      return { ok: false, queued: true };
+    }
+
+    const res = await fetch(status.appsScriptUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({
+        action: 'syncConfig',
+        config: configRecord,
+        branches: Array.isArray(cfg.branches) ? cfg.branches : []
+      })
+    });
+
+    if (!res.ok) {
+      return { ok: false, queued: true };
+    }
+
+    const data = await res.json();
+    if (data && data.ok === true) {
+      storageAdapter.markConfigDirty(false);
+      return { ok: true, queued: false };
+    }
+
+    return { ok: false, queued: true };
+  }
+
   async saveAndSyncItem(storeName, item, { forceSync = false } = {}) {
     const status = this.getStatus();
 
     if (storeName === STORES.BRANCHES) {
       const cfg = storageAdapter.getConfig() || {};
       const branches = Array.isArray(cfg.branches) ? [...cfg.branches] : [];
+      const nowIso = new Date().toISOString();
       const record = {
         ...item,
         id: item?.id || `b2b_${Date.now()}`,
-        updatedAt: new Date().toISOString()
+        updatedAt: nowIso
       };
       const idx = branches.findIndex((b) => b.id === record.id);
       if (idx >= 0) branches[idx] = record;
       else branches.push(record);
-      storageAdapter.saveConfig({ branches });
+      storageAdapter.saveConfig({ branches }, { markDirty: true, triggerSync: false });
 
       if (!this.shouldAutoSync(storeName, forceSync) || !status.enabled || !status.appsScriptUrl || !status.online) {
         return { record, synced: false, queued: true };
@@ -182,12 +221,14 @@ class CloudSyncService {
           body: JSON.stringify({
             action: 'upsertItem',
             store: storeName,
-            item: record
+            item: record,
+            branches
           })
         });
         if (res.ok) {
           const data = await res.json();
           if (data && data.ok === true) {
+            storageAdapter.markConfigDirty(false);
             return { record, synced: true, queued: false };
           }
         }
@@ -196,7 +237,7 @@ class CloudSyncService {
       return { record, synced: false, queued: true };
     }
 
-    const savedLocal = await storageAdapter.saveItem(storeName, item);
+    const savedLocal = await storageAdapter.saveItem(storeName, item, { triggerSync: false });
 
     if (!this.shouldAutoSync(storeName, forceSync)) {
       return { record: savedLocal, synced: false, queued: true, manualOnly: true };
@@ -224,7 +265,7 @@ class CloudSyncService {
       const data = await res.json();
       if (data && data.ok === true) {
         const syncedRecord = { ...savedLocal, syncStatus: 'synced' };
-        await storageAdapter.saveItem(storeName, syncedRecord);
+        await storageAdapter.saveItem(storeName, syncedRecord, { triggerSync: false });
         return { record: syncedRecord, synced: true, queued: false };
       }
     } catch (_err) {
@@ -241,7 +282,7 @@ class CloudSyncService {
       const cfg = storageAdapter.getConfig() || {};
       const branches = Array.isArray(cfg.branches) ? cfg.branches : [];
       const filtered = branches.filter((b) => b.id !== id);
-      storageAdapter.saveConfig({ branches: filtered });
+      storageAdapter.saveConfig({ branches: filtered }, { markDirty: true, triggerSync: false });
 
       if (!this.shouldAutoSync(storeName, forceSync) || !status.enabled || !status.appsScriptUrl || !status.online) {
         return { deleted: true, synced: false, queued: true };
@@ -254,12 +295,14 @@ class CloudSyncService {
           body: JSON.stringify({
             action: 'deleteItem',
             store: storeName,
-            id
+            id,
+            branches: filtered
           })
         });
         if (res.ok) {
           const data = await res.json();
           if (data && data.ok === true) {
+            storageAdapter.markConfigDirty(false);
             return { deleted: true, synced: true, queued: false };
           }
         }
@@ -268,7 +311,7 @@ class CloudSyncService {
       return { deleted: true, synced: false, queued: true };
     }
 
-    const deletedLocal = await storageAdapter.deleteItem(storeName, id);
+    const deletedLocal = await storageAdapter.deleteItem(storeName, id, { triggerSync: false });
 
     if (!deletedLocal) {
       return { deleted: false, synced: false };
@@ -347,10 +390,14 @@ class CloudSyncService {
         const local = localById.get(String(rem.id));
 
         if (!local) {
-          await storageAdapter.saveItem(storeName, {
-            ...rem,
-            syncStatus: 'synced'
-          });
+          await storageAdapter.saveItem(
+            storeName,
+            {
+              ...rem,
+              syncStatus: 'synced'
+            },
+            { triggerSync: false }
+          );
           importedCount++;
           continue;
         }
@@ -360,10 +407,14 @@ class CloudSyncService {
         const locTs = parseTimestamp(local.updatedAt || local.createdAt);
 
         if (!localPending && remTs > locTs) {
-          await storageAdapter.saveItem(storeName, {
-            ...rem,
-            syncStatus: 'synced'
-          });
+          await storageAdapter.saveItem(
+            storeName,
+            {
+              ...rem,
+              syncStatus: 'synced'
+            },
+            { triggerSync: false }
+          );
           importedCount++;
         }
       }
@@ -394,7 +445,24 @@ class CloudSyncService {
         }
       }
 
-      storageAdapter.saveConfig({ branches: Array.from(mergedMap.values()) });
+      storageAdapter.saveConfig(
+        { branches: Array.from(mergedMap.values()) },
+        { markDirty: false, triggerSync: false }
+      );
+    }
+
+    const remoteConfig =
+      data.config_settings && typeof data.config_settings === 'object'
+        ? data.config_settings
+        : data.config && typeof data.config === 'object'
+          ? data.config
+          : Array.isArray(remoteCollections.config_settings) && remoteCollections.config_settings[0]
+            ? remoteCollections.config_settings[0]
+            : null;
+
+    if (remoteConfig && typeof remoteConfig === 'object') {
+      const { id: _id, updatedAt: _upd, ...cleanRemoteCfg } = remoteConfig;
+      await storageAdapter.applyRemoteConfig(cleanRemoteCfg, remoteBranches);
     }
 
     return { importedCount, pulledAt: data.pulledAt || new Date().toISOString() };
@@ -437,6 +505,11 @@ class CloudSyncService {
 
       const cfg = storageAdapter.getConfig() || {};
       const branches = Array.isArray(cfg.branches) ? cfg.branches : [];
+      const configRecord = {
+        ...cfg,
+        id: 'main_config',
+        configUpdatedAt: cfg.configUpdatedAt || new Date().toISOString()
+      };
 
       const res = await fetch(settings.appsScriptUrl, {
         method: 'POST',
@@ -444,7 +517,9 @@ class CloudSyncService {
         body: JSON.stringify({
           action: 'syncBatch',
           collections: collectionsToPush,
-          branches
+          branches,
+          config: configRecord,
+          config_settings: configRecord
         })
       });
 
@@ -459,16 +534,22 @@ class CloudSyncService {
 
       for (const storeName of Object.keys(collectionsToPush)) {
         for (const item of collectionsToPush[storeName]) {
-          await storageAdapter.saveItem(storeName, {
-            ...item,
-            syncStatus: 'synced'
-          });
+          await storageAdapter.saveItem(
+            storeName,
+            {
+              ...item,
+              syncStatus: 'synced'
+            },
+            { triggerSync: false }
+          );
         }
       }
 
+      storageAdapter.markConfigDirty(false);
+
       const pullResult = await this.pullRemoteChanges({ force: true });
       const nowIso = new Date().toISOString();
-      this.configure({ lastSyncAt: nowIso });
+      this.configure({ lastSyncAt: nowIso }, { markDirty: false, triggerSync: false });
 
       return {
         ok: true,

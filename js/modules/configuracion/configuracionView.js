@@ -424,8 +424,8 @@ function getNormalizedConfig() {
         })
       : [
           {
-            id: 'suc_ishop_1',
-            nombre: 'iShop 1',
+            id: 'suc_ixmicel_1',
+            nombre: 'Ixmicel 1',
             pin: '1111',
             contacto: '',
             whatsapp: '',
@@ -434,8 +434,8 @@ function getNormalizedConfig() {
             activa: true
           },
           {
-            id: 'suc_ishop_2',
-            nombre: 'iShop 2',
+            id: 'suc_ixmicel_2',
+            nombre: 'Ixmicel 2',
             pin: '2222',
             contacto: '',
             whatsapp: '',
@@ -444,33 +444,13 @@ function getNormalizedConfig() {
             activa: true
           },
           {
-            id: 'suc_ixmicel_1',
-            nombre: 'Ixmicel Local 1',
+            id: 'suc_ixmicell_3',
+            nombre: 'IxmiCell 3',
             pin: '3333',
             contacto: '',
             whatsapp: '',
             themeId: 'emerald_green',
             accentColor: '#10B981',
-            activa: true
-          },
-          {
-            id: 'suc_ixmicel_2',
-            nombre: 'Ixmicel Local 2',
-            pin: '4444',
-            contacto: '',
-            whatsapp: '',
-            themeId: 'amber_orange',
-            accentColor: '#F59E0B',
-            activa: true
-          },
-          {
-            id: 'suc_smartcell',
-            nombre: 'SmartCell',
-            pin: '5555',
-            contacto: '',
-            whatsapp: '',
-            themeId: 'amethyst_purple',
-            accentColor: '#8B5CF6',
             activa: true
           }
         ];
@@ -662,7 +642,6 @@ export async function renderConfiguracionView(container, session = {}) {
       `;
     };
 
-    // 0. Cuerpo: Sincronización Nube (Google Sheets + Google Drive)
     const lastSyncLabel = cfg.cloudSync.lastSyncAt
       ? new Date(cfg.cloudSync.lastSyncAt).toLocaleString('es-MX')
       : 'Sin sincronizar aún';
@@ -746,7 +725,6 @@ export async function renderConfiguracionView(container, session = {}) {
       }
     `;
 
-    // 1. Cuerpo: Tiendas Aliadas / Sucursales B2B
     const branchesBodyHtml = `
       <div class="rounded-xl border p-3.5 space-y-3" style="background:var(--bg-input);border-color:var(--border-subtle);">
         <div class="text-xs font-extrabold text-white">
@@ -871,7 +849,6 @@ export async function renderConfiguracionView(container, session = {}) {
       </div>
     `;
 
-    // 2. Cuerpo: Base Visual (Blanco / Negro / Pizarra / Crema) + Catálogo de Temas y Colores
     const themesBodyHtml = `
       <div class="space-y-4">
         <div class="rounded-xl border p-3.5 space-y-2.5" style="background:var(--bg-input);border-color:var(--border-subtle);">
@@ -1015,7 +992,6 @@ export async function renderConfiguracionView(container, session = {}) {
       </div>
     `;
 
-    // 3. Cuerpo: Datos del Taller y Ticket Térmico
     const workshopBodyHtml = `
       <div class="cfg-form-grid cols-3">
         <div class="form-group">
@@ -1038,7 +1014,6 @@ export async function renderConfiguracionView(container, session = {}) {
       </div>
     `;
 
-    // 4. Cuerpo: Tarifas Base de Mano de Obra
     const laborBodyHtml = `
       <div class="cfg-grid-2">
         <div class="card cfg-stack" style="background:var(--bg-input);">
@@ -1100,7 +1075,6 @@ export async function renderConfiguracionView(container, session = {}) {
       </div>
     `;
 
-    // 5. Cuerpo: Garantías y Tiempos de Entrega
     const warrantyDeliveryBodyHtml = `
       <div class="cfg-grid-2">
         <div class="space-y-3">
@@ -1151,7 +1125,6 @@ export async function renderConfiguracionView(container, session = {}) {
       </div>
     `;
 
-    // 6. Cuerpo: Plantillas de WhatsApp
     const whatsappBodyHtml = `
       <p class="cfg-sub" style="margin:0;">
         Variables disponibles: <code>{cliente}</code>, <code>{equipo}</code>, <code>{folio}</code>, <code>{total}</code>, <code>{anticipo}</code>, <code>{saldo}</code>, <code>{tiempo}</code>, <code>{garantia}</code>. Nunca revelan descuentos internos.
@@ -1402,7 +1375,6 @@ export async function renderConfiguracionView(container, session = {}) {
       paint();
     });
 
-    // Sincronización Nube: Probar conexión
     container.querySelector('#cfg-btn-cloud-ping')?.addEventListener('click', async () => {
       persistCloudSettingsFromDom();
       uiState.syncBusy = true;
@@ -1420,7 +1392,6 @@ export async function renderConfiguracionView(container, session = {}) {
       }
     });
 
-    // Sincronización Nube: Sincronizar pendientes
     container.querySelector('#cfg-btn-cloud-sync')?.addEventListener('click', async () => {
       persistCloudSettingsFromDom();
       uiState.syncBusy = true;
@@ -1443,7 +1414,6 @@ export async function renderConfiguracionView(container, session = {}) {
       }
     });
 
-    // Sincronización Nube: Subir todo el catálogo (incluyendo inventario y tiendas)
     container.querySelector('#cfg-btn-cloud-full')?.addEventListener('click', async () => {
       persistCloudSettingsFromDom();
       uiState.syncBusy = true;

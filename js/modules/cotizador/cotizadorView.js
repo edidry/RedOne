@@ -306,7 +306,7 @@ export async function renderCotizadorView(container, session) {
         } else if (showInternalCosts) {
           incellMetaEl.innerHTML = `Fondo (${state.fundPctIncell}%): <strong>${escaparHtml(formatMXN(state.fondoIncellMonto))}</strong> · Utilidad: <strong class="text-sky-400">${escaparHtml(formatMXN(state.utilidadIncell))}</strong>`;
         } else {
-          incellMetaEl.textContent = `Incluye instalación profesional en RedOne`;
+          incellMetaEl.textContent = 'Incluye instalación profesional en RedOne';
         }
       }
 
@@ -319,7 +319,7 @@ export async function renderCotizadorView(container, session) {
         } else if (showInternalCosts) {
           oledMetaEl.innerHTML = `Fondo (${state.fundPctOled}%): <strong>${escaparHtml(formatMXN(state.fondoOledMonto))}</strong> · Utilidad: <strong class="text-sky-400">${escaparHtml(formatMXN(state.utilidadOled))}</strong>`;
         } else {
-          oledMetaEl.textContent = `Incluye instalación profesional en RedOne`;
+          oledMetaEl.textContent = 'Incluye instalación profesional en RedOne';
         }
       }
 
@@ -339,7 +339,7 @@ export async function renderCotizadorView(container, session) {
         } else if (showInternalCosts) {
           genMetaEl.innerHTML = `Pieza/Insumo: <strong>${escaparHtml(formatMXN(state.costoServicioPrincipal))}</strong> · Fondo (${state.fundPctGeneral}%): <strong>${escaparHtml(formatMXN(state.fondoGeneralMonto))}</strong> · Utilidad neta: <strong class="text-sky-400">${escaparHtml(formatMXN(state.utilidadServicioPrincipal))}</strong>`;
         } else {
-          genMetaEl.textContent = `Servicio técnico especializado en RedOne`;
+          genMetaEl.textContent = 'Servicio técnico especializado en RedOne';
         }
       }
 

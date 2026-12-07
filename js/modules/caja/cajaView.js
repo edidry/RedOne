@@ -10,6 +10,9 @@
  * - Respeta Modo Mostrador y permisos de rol (ADMIN / TECNICO / MOSTRADOR),
  *   ocultando costos internos, egresos/pérdidas internas y utilidad neta cuando
  *   corresponde.
+ * - Sincroniza con la nube (cloudSyncService) los movimientos manuales de caja,
+ *   las liquidaciones por lote B2B y las órdenes cobradas en lote, manteniendo
+ *   el inventario completo/masivo únicamente manual desde Configuración.
  * - Incluye:
  *   1) Corte diario o por rango de fechas + registro de entrada/salida + arqueo.
  *   2) Cobro por lote / periodo flexible para Tiendas Aliadas / B2B
@@ -23,6 +26,7 @@ import { registerRoute } from '../../core/router.js';
 import { storageAdapter, STORES } from '../../services/storageAdapter.js';
 import { canViewInternalCosts, isCounterModeActive } from '../../core/permissions.js';
 import { formatMXN, roundMXN, sumMXN, fromCents, toCents } from '../../utils/money.js';
+import { cloudSyncService } from '../../services/cloudSyncService.js';
 
 const CAJA_STYLE_ID = 'redone-caja-styles-v3';
 
@@ -891,7 +895,7 @@ export async function renderCajaView(container, session = {}) {
     renderCajaView(container, session);
   });
 
-  // Alta de movimiento manual
+  // Alta de movimiento manual sincronizada con la nube
   container.querySelector('#caja-mov-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const tipo = container.querySelector('#caja-mov-type')?.value || 'ingreso';
@@ -913,7 +917,7 @@ export async function renderCajaView(container, session = {}) {
       return;
     }
 
-    await storageAdapter.saveItem(STORES.CASH_MOVEMENTS, {
+    const movPayload = {
       tipo,
       rubro,
       origen: rubro,
@@ -922,9 +926,16 @@ export async function renderCajaView(container, session = {}) {
       concepto,
       fecha: getTodayIsoDate(),
       operador: session?.name || session?.username || 'Operador'
+    };
+
+    const savedRes = await cloudSyncService.saveAndSyncItem(STORES.CASH_MOVEMENTS, movPayload, {
+      forceSync: true
     });
 
-    notifyRedOne(`Movimiento de ${formatMXN(monto)} registrado en Caja.`, 'success');
+    notifyRedOne(
+      `Movimiento de ${formatMXN(monto)} registrado en Caja${savedRes.synced ? ' y sincronizado' : ''}.`,
+      'success'
+    );
     await renderCajaView(container, session);
   });
 
@@ -944,7 +955,7 @@ export async function renderCajaView(container, session = {}) {
     renderCajaView(container, session);
   });
 
-  // Ejecutar Cobro por Lote B2B sincronizado con todas las vistas
+  // Ejecutar Cobro por Lote B2B sincronizado con todas las vistas y con la nube
   container.querySelector('#caja-btn-charge-b2b')?.addEventListener('click', async () => {
     if (b2bBatchOrders.length === 0 || b2bBatchTotal <= 0) {
       notifyRedOne('No hay equipos pendientes para cobrar en este lote.', 'warning');
@@ -956,7 +967,7 @@ export async function renderCajaView(container, session = {}) {
 
     for (const ord of b2bBatchOrders) {
       const rowTotal = getB2BChargeableAmount(ord);
-      await storageAdapter.saveItem(STORES.ORDERS, {
+      const updatedOrderPayload = {
         ...ord,
         precioTotal: rowTotal,
         anticipo: rowTotal,
@@ -967,7 +978,11 @@ export async function renderCajaView(container, session = {}) {
         saldo: 0,
         saldoPendiente: 0,
         fechaPagoTienda: paidAt,
-        fechaLiquidacionB2B: paidAt
+        fechaLiquidacionB2B: paidAt,
+        updatedAt: paidAt
+      };
+      await cloudSyncService.saveAndSyncItem(STORES.ORDERS, updatedOrderPayload, {
+        forceSync: true
       });
     }
 
@@ -977,7 +992,7 @@ export async function renderCajaView(container, session = {}) {
       .slice(0, 6)
       .join(', ');
 
-    await storageAdapter.saveItem(STORES.CASH_MOVEMENTS, {
+    const batchCashPayload = {
       tipo: 'ingreso',
       rubro: 'B2B_OTROS',
       origen: 'B2B_OTROS',
@@ -987,10 +1002,16 @@ export async function renderCajaView(container, session = {}) {
       concepto: `Liquidación lote ${storeLabel} (${b2bBatchOrders.length} eq.)${foliosList ? ` · Fol: ${foliosList}` : ''}`,
       fecha: getTodayIsoDate(),
       operador: session?.name || session?.username || 'Operador'
-    });
+    };
+
+    const savedBatchRes = await cloudSyncService.saveAndSyncItem(
+      STORES.CASH_MOVEMENTS,
+      batchCashPayload,
+      { forceSync: true }
+    );
 
     notifyRedOne(
-      `Lote de ${storeLabel} cobrado por ${formatMXN(b2bBatchTotal)} (${b2bBatchOrders.length} equipos) · Actualizado a PAGADO.`,
+      `Lote de ${storeLabel} cobrado por ${formatMXN(b2bBatchTotal)} (${b2bBatchOrders.length} equipos) · Actualizado a PAGADO${savedBatchRes.synced ? ' y sincronizado' : ''}.`,
       'success'
     );
     await renderCajaView(container, session);

@@ -614,6 +614,16 @@ export async function renderConfiguracionView(container, session = {}) {
     lastSyncMessage: ''
   };
 
+  async function syncBranchesToCloud(branchesList) {
+    if (!cloudSyncService?.isEnabled?.()) return;
+    const list = Array.isArray(branchesList) ? branchesList : [];
+    for (const branch of list) {
+      if (branch?.id) {
+        await cloudSyncService.saveAndSyncItem(STORES.BRANCHES, branch);
+      }
+    }
+  }
+
   async function paint() {
     const cfg = getNormalizedConfig();
     applySurfacePreference(cfg.surfaceTheme);
@@ -1520,7 +1530,7 @@ export async function renderConfiguracionView(container, session = {}) {
         return;
       }
 
-      draft.branches.push({
+      const newBranch = {
         id: `b2b-${Date.now()}`,
         nombre,
         contacto,
@@ -1529,9 +1539,11 @@ export async function renderConfiguracionView(container, session = {}) {
         themeId: preset.id,
         accentColor: preset.accentColor,
         activa: true
-      });
+      };
+      draft.branches.push(newBranch);
 
       storageAdapter.saveConfig(draft);
+      await cloudSyncService.saveAndSyncItem(STORES.BRANCHES, newBranch);
       notifyRedOne(`Tienda aliada "${nombre}" agregada con PIN ${pin}.`, 'success');
       await paint();
     });
@@ -1572,7 +1584,7 @@ export async function renderConfiguracionView(container, session = {}) {
           return;
         }
 
-        draft.branches[idx] = {
+        const updatedBranch = {
           ...draft.branches[idx],
           nombre,
           contacto,
@@ -1581,8 +1593,10 @@ export async function renderConfiguracionView(container, session = {}) {
           themeId: preset.id,
           accentColor: preset.accentColor
         };
+        draft.branches[idx] = updatedBranch;
 
         storageAdapter.saveConfig(draft);
+        await cloudSyncService.saveAndSyncItem(STORES.BRANCHES, updatedBranch);
         uiState.editingBranchIdx = null;
         notifyRedOne(`Tienda "${nombre}" actualizada correctamente.`, 'success');
         await paint();
@@ -1596,6 +1610,7 @@ export async function renderConfiguracionView(container, session = {}) {
         if (!draft.branches[idx]) return;
         draft.branches[idx].activa = draft.branches[idx].activa === false;
         storageAdapter.saveConfig(draft);
+        await cloudSyncService.saveAndSyncItem(STORES.BRANCHES, draft.branches[idx]);
         notifyRedOne('Estado de tienda aliada actualizado.', 'info');
         await paint();
       });
@@ -1606,10 +1621,14 @@ export async function renderConfiguracionView(container, session = {}) {
         const idx = Number(btn.getAttribute('data-branch-delete'));
         const draft = collectDraftFromDom();
         if (!draft.branches[idx]) return;
-        const removedName = draft.branches[idx].nombre;
+        const removedBranch = draft.branches[idx];
+        const removedName = removedBranch.nombre;
         draft.branches.splice(idx, 1);
         if (uiState.editingBranchIdx === idx) uiState.editingBranchIdx = null;
         storageAdapter.saveConfig(draft);
+        if (removedBranch.id) {
+          await cloudSyncService.deleteAndSyncItem(STORES.BRANCHES, removedBranch.id);
+        }
         notifyRedOne(`Tienda "${removedName}" eliminada.`, 'info');
         await paint();
       });
@@ -1621,6 +1640,7 @@ export async function renderConfiguracionView(container, session = {}) {
       storageAdapter.saveConfig(updated);
       applySurfacePreference(updated.surfaceTheme);
       if (window.RedOne?.refreshTheme) window.RedOne.refreshTheme();
+      await syncBranchesToCloud(updated.branches);
       notifyRedOne(
         `Configuración de RedOne guardada (Entrada Android ${formatMXN(updated.labor.android.entrada)} / iPhone ${formatMXN(updated.labor.iphone.entrada)}).`,
         'success'
@@ -1643,10 +1663,19 @@ export async function renderConfiguracionView(container, session = {}) {
     });
 
     container.querySelector('#cfg-btn-reset-defaults')?.addEventListener('click', async () => {
+      const prevBranches = getNormalizedConfig().branches || [];
       storageAdapter.resetConfigToDefaults();
       applySurfacePreference('dark');
       uiState.editingBranchIdx = null;
       if (window.RedOne?.refreshTheme) window.RedOne.refreshTheme();
+      const nextCfg = getNormalizedConfig();
+      const nextIds = new Set((nextCfg.branches || []).map((b) => b.id));
+      for (const oldB of prevBranches) {
+        if (oldB.id && !nextIds.has(oldB.id)) {
+          await cloudSyncService.deleteAndSyncItem(STORES.BRANCHES, oldB.id);
+        }
+      }
+      await syncBranchesToCloud(nextCfg.branches);
       notifyRedOne('Configuración restaurada a valores base en MXN.', 'info');
       await paint();
     });

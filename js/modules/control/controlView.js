@@ -14,6 +14,8 @@
  * - Cálculo automático en vivo: Insumos/Piezas + Mano de Obra = Total a Cobrar.
  * - Etiqueta POR PAGAR / PAGADO para órdenes de Tiendas Aliadas con botón de
  *   liquidación individual directa a Corte de Caja.
+ * - Sincroniza al instante cambios de estado/abono, pagos de tienda, edición de
+ *   costos/insumos y eliminación de órdenes (borrando también en Google Sheets).
  * - Compatible con todas las Bases Visuales y Colores de Tema (--theme-accent).
  * - Respeta Modo Mostrador ocultando costos internos y utilidad neta.
  * - Moneda estricta: Pesos Mexicanos ($0.00 MXN).
@@ -30,12 +32,12 @@ import {
   updateOrderStatusAndPayment,
   updateOrderDetailsAndCosts,
   markAllyOrdersAsPaid,
-  deleteServiceOrder,
   buildOrderWhatsAppLink
 } from '../../services/orderService.js';
 import { openThermalTicketModal } from '../../services/ticketService.js';
 import { openQrScannerModal } from '../../services/qrService.js';
 import { releaseOrderInventoryStock } from '../recepcion/recepcionView.js';
+import { cloudSyncService } from '../../services/cloudSyncService.js';
 
 const CONTROL_STYLE_ID = 'redone-control-styles-v9';
 const QR_LOOKUP_STORAGE_KEY = 'redone_qr_lookup_folio';
@@ -410,13 +412,13 @@ export async function renderControlView(container, session) {
   const adjustInventoryStock = async (inventoryId, delta) => {
     const cleanId = String(inventoryId || '').trim();
     const numericDelta = Number(delta) || 0;
-    if (!cleanId || numericDelta === 0) return;
+    if (!cleanId || numericDelta === 0) return false;
 
     const currentRows = await storageAdapter.getAll(invStoreName);
-    if (!Array.isArray(currentRows)) return;
+    if (!Array.isArray(currentRows)) return false;
 
     const idx = currentRows.findIndex((r) => String(r?.id || '').trim() === cleanId);
-    if (idx === -1) return;
+    if (idx === -1) return false;
 
     const targetRow = { ...currentRows[idx] };
     const currentStock = Math.max(
@@ -436,6 +438,7 @@ export async function renderControlView(container, session) {
     }
 
     await storageAdapter.saveItem(invStoreName, targetRow);
+    return true;
   };
 
   let activeFilter = 'ACTIVAS';
@@ -1454,8 +1457,11 @@ export async function renderControlView(container, session) {
         if (!id) return;
         try {
           const { updatedOrders, totalCobrado } = await markAllyOrdersAsPaid([id], 'EFECTIVO', session);
-          if (updatedOrders[0]) {
-            allOrders = allOrders.map((o) => (o.id === id ? updatedOrders[0] : o));
+          let finalOrder = updatedOrders[0];
+          if (finalOrder) {
+            const syncRes = await cloudSyncService.saveAndSyncItem(STORES.ORDERS, finalOrder);
+            finalOrder = syncRes.record || finalOrder;
+            allOrders = allOrders.map((o) => (o.id === id ? finalOrder : o));
           }
           window.RedOne?.toast?.(
             `Pago registrado en Caja (${formatMXN(totalCobrado)}) · Etiqueta actualizada a PAGADO.`,
@@ -1544,12 +1550,20 @@ export async function renderControlView(container, session) {
         });
 
         const allInvIds = new Set([...prevCounts.keys(), ...nextCounts.keys()]);
+        const changedInvIds = new Set();
         for (const invId of allInvIds) {
           const beforeQty = prevCounts.get(invId) || 0;
           const afterQty = nextCounts.get(invId) || 0;
           const diff = afterQty - beforeQty;
           if (diff !== 0) {
-            await adjustInventoryStock(invId, -diff);
+            const changed = await adjustInventoryStock(invId, -diff);
+            if (changed) changedInvIds.add(invId);
+          }
+        }
+        for (const invId of changedInvIds) {
+          const updatedInv = await storageAdapter.getById(invStoreName, invId);
+          if (updatedInv) {
+            await cloudSyncService.saveAndSyncItem(invStoreName, updatedInv, { forceSync: true });
           }
         }
         await loadInventoryItems();
@@ -1564,7 +1578,7 @@ export async function renderControlView(container, session) {
         const fallaReportada = String(listEl.querySelector(`#edit-falla-${id}`)?.value || '').trim();
 
         try {
-          const updated = await updateOrderDetailsAndCosts(
+          let updated = await updateOrderDetailsAndCosts(
             id,
             {
               insumos: supplies,
@@ -1576,10 +1590,13 @@ export async function renderControlView(container, session) {
             session
           );
 
+          const syncOrderRes = await cloudSyncService.saveAndSyncItem(STORES.ORDERS, updated);
+          updated = syncOrderRes.record || updated;
+
           allOrders = allOrders.map((o) => (o.id === id ? updated : o));
           editingOrderIds.delete(id);
           window.RedOne?.toast?.(
-            `Guardado ${updated.folio} · Total: ${formatMXN(updated.precioTotal)} (Inventario sincronizado)`,
+            `Guardado ${updated.folio} · Total: ${formatMXN(updated.precioTotal)}${syncOrderRes.synced ? ' · Sincronizado' : ''}`,
             'success'
           );
           renderOrderCards();
@@ -1636,15 +1653,21 @@ export async function renderControlView(container, session) {
             }
           });
           for (const [invId, qty] of returnCounts.entries()) {
-            await adjustInventoryStock(invId, qty);
+            const changed = await adjustInventoryStock(invId, qty);
+            if (changed) {
+              const updatedInv = await storageAdapter.getById(invStoreName, invId);
+              if (updatedInv) {
+                await cloudSyncService.saveAndSyncItem(invStoreName, updatedInv, { forceSync: true });
+              }
+            }
           }
 
-          await deleteServiceOrder(id);
+          await cloudSyncService.deleteAndSyncItem(STORES.ORDERS, id);
           await loadInventoryItems();
           allOrders = allOrders.filter((o) => o.id !== id);
           editingOrderIds.delete(id);
           expandedDetailsIds.delete(id);
-          window.RedOne?.toast?.(`Orden ${target.folio} eliminada y stock devuelto`, 'success');
+          window.RedOne?.toast?.(`Orden ${target.folio} eliminada y sincronizada`, 'success');
           renderOrderCards();
         } catch (err) {
           window.RedOne?.toast?.(`No se pudo eliminar la orden: ${err.message}`, 'error');
@@ -1662,7 +1685,7 @@ export async function renderControlView(container, session) {
         const abonoExtra = Math.max(0, Number(abonoInput?.value) || 0);
 
         try {
-          const updated = await updateOrderStatusAndPayment(
+          let updated = await updateOrderStatusAndPayment(
             id,
             {
               nuevoEstado,
@@ -1672,9 +1695,12 @@ export async function renderControlView(container, session) {
             session
           );
 
+          const syncRes = await cloudSyncService.saveAndSyncItem(STORES.ORDERS, updated);
+          updated = syncRes.record || updated;
+
           allOrders = allOrders.map((o) => (o.id === id ? updated : o));
           window.RedOne?.toast?.(
-            `Orden ${updated.folio} actualizada (${STATUS_LABELS[updated.estado] || updated.estado})`,
+            `Orden ${updated.folio} actualizada (${STATUS_LABELS[updated.estado] || updated.estado})${syncRes.synced ? ' · Sincronizada' : ''}`,
             'success'
           );
           renderOrderCards();

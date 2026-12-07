@@ -160,34 +160,41 @@ class CloudSyncService {
   async syncConfigNow(customConfig = null) {
     const status = this.getStatus();
     const cfg = customConfig || storageAdapter.getConfig() || {};
+    const nowIso = new Date().toISOString();
     const configRecord = {
       ...cfg,
       id: 'main_config',
-      configUpdatedAt: cfg.configUpdatedAt || new Date().toISOString()
+      configUpdatedAt: cfg.configUpdatedAt || nowIso,
+      updatedAt: nowIso
     };
 
     if (!status.enabled || !status.appsScriptUrl || !status.online) {
       return { ok: false, queued: true };
     }
 
-    const res = await fetch(status.appsScriptUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({
-        action: 'syncConfig',
-        config: configRecord,
-        branches: Array.isArray(cfg.branches) ? cfg.branches : []
-      })
-    });
+    try {
+      const res = await fetch(status.appsScriptUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({
+          action: 'syncConfig',
+          config: configRecord,
+          config_settings: configRecord,
+          branches: Array.isArray(cfg.branches) ? cfg.branches : []
+        })
+      });
 
-    if (!res.ok) {
+      if (!res.ok) {
+        return { ok: false, queued: true };
+      }
+
+      const data = await res.json();
+      if (data && data.ok === true) {
+        storageAdapter.markConfigDirty?.(false);
+        return { ok: true, queued: false };
+      }
+    } catch (_err) {
       return { ok: false, queued: true };
-    }
-
-    const data = await res.json();
-    if (data && data.ok === true) {
-      storageAdapter.markConfigDirty(false);
-      return { ok: true, queued: false };
     }
 
     return { ok: false, queued: true };
@@ -228,7 +235,7 @@ class CloudSyncService {
         if (res.ok) {
           const data = await res.json();
           if (data && data.ok === true) {
-            storageAdapter.markConfigDirty(false);
+            storageAdapter.markConfigDirty?.(false);
             return { record, synced: true, queued: false };
           }
         }
@@ -302,7 +309,7 @@ class CloudSyncService {
         if (res.ok) {
           const data = await res.json();
           if (data && data.ok === true) {
-            storageAdapter.markConfigDirty(false);
+            storageAdapter.markConfigDirty?.(false);
             return { deleted: true, synced: true, queued: false };
           }
         }
@@ -461,8 +468,26 @@ class CloudSyncService {
             : null;
 
     if (remoteConfig && typeof remoteConfig === 'object') {
-      const { id: _id, updatedAt: _upd, ...cleanRemoteCfg } = remoteConfig;
-      await storageAdapter.applyRemoteConfig(cleanRemoteCfg, remoteBranches);
+      const currentLocalCfg = storageAdapter.getConfig() || {};
+      const remTs = parseTimestamp(remoteConfig.configUpdatedAt || remoteConfig.updatedAt);
+      const locTs = parseTimestamp(currentLocalCfg.configUpdatedAt || currentLocalCfg.updatedAt);
+      const isLocalDirty = Boolean(storageAdapter.isConfigDirty?.());
+
+      if (force || !isLocalDirty || remTs > locTs) {
+        const { id: _id, updatedAt: _upd, ...cleanRemoteCfg } = remoteConfig;
+        if (typeof storageAdapter.applyRemoteConfig === 'function') {
+          await storageAdapter.applyRemoteConfig(cleanRemoteCfg, remoteBranches);
+        } else {
+          storageAdapter.saveConfig(
+            {
+              ...cleanRemoteCfg,
+              ...(remoteBranches ? { branches: remoteBranches } : {})
+            },
+            { markDirty: false, triggerSync: false }
+          );
+        }
+        importedCount++;
+      }
     }
 
     return { importedCount, pulledAt: data.pulledAt || new Date().toISOString() };
@@ -505,10 +530,12 @@ class CloudSyncService {
 
       const cfg = storageAdapter.getConfig() || {};
       const branches = Array.isArray(cfg.branches) ? cfg.branches : [];
+      const nowIso = new Date().toISOString();
       const configRecord = {
         ...cfg,
         id: 'main_config',
-        configUpdatedAt: cfg.configUpdatedAt || new Date().toISOString()
+        configUpdatedAt: cfg.configUpdatedAt || nowIso,
+        updatedAt: nowIso
       };
 
       const res = await fetch(settings.appsScriptUrl, {
@@ -545,10 +572,9 @@ class CloudSyncService {
         }
       }
 
-      storageAdapter.markConfigDirty(false);
+      storageAdapter.markConfigDirty?.(false);
 
       const pullResult = await this.pullRemoteChanges({ force: true });
-      const nowIso = new Date().toISOString();
       this.configure({ lastSyncAt: nowIso }, { markDirty: false, triggerSync: false });
 
       return {

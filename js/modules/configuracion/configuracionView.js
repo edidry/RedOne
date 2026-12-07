@@ -4,15 +4,12 @@
  * Archivo: js/modules/configuracion/configuracionView.js
  * ============================================================================
  * - Ruta SPA: #configuracion (acceso exclusivo para ADMIN).
- * - Secciones desplegables / contraíbles (acordeones) con título y descripción
- *   breve para evitar el scroll largo en móvil.
+ * - Campos editables en blanco por defecto para facilitar captura y respaldo
+ *   en Google Sheets, conservando Administrador (PIN 1234) y plantillas WhatsApp.
  * - Sincronización Nube con Google Sheets + Google Drive vía cloudSyncService.
  * - Selector independiente de Base Visual (Negro Carbono / Blanco Puro /
  *   Gris Pizarra / Crema Arena) separado del Color de Acento de Tema.
- * - Catálogo de temas y colores asignables por rol (ADMIN, TECNICO, MOSTRADOR),
- *   por empleado individual y por cada Tienda Aliada B2B.
- * - Alta, edición completa (nombre, contacto, PIN y tema), activación y
- *   eliminación de Tiendas Aliadas.
+ * - Alta, edición completa, activación y eliminación de Tiendas Aliadas B2B.
  * - Marca limpia: RedOne (sin R1) · Moneda: Pesos Mexicanos ($0.00 MXN).
  */
 
@@ -21,6 +18,7 @@ import {
   storageAdapter,
   STORES,
   THEME_CATALOG,
+  DEFAULT_WHATSAPP_TEMPLATES,
   getThemePresetById
 } from '../../services/storageAdapter.js';
 import {
@@ -400,71 +398,40 @@ function getNormalizedConfig() {
   const warranty = raw.warranty || raw.garantia || {};
   const delivery = raw.delivery || raw.tiempos || {};
   const whatsapp = raw.whatsapp || {};
+  const whatsappTemplates = raw.whatsappTemplates || {};
   const theme = raw.theme || {};
   const cloudSync = raw.cloudSync || {};
   const surface = getCurrentSurfaceId(raw);
 
-  const branches =
-    Array.isArray(raw.branches) && raw.branches.length > 0
-      ? raw.branches.map((b, idx) => {
+  const branches = Array.isArray(raw.branches)
+    ? raw.branches
+        .filter((b) => b && (b.nombre || b.id))
+        .map((b, idx) => {
           const preset = b?.themeId
             ? getThemePresetById(b.themeId)
             : THEME_CATALOG[idx % THEME_CATALOG.length];
           return {
             ...b,
             id: b.id || `b2b-${idx + 1}`,
-            nombre: String(b.nombre || `Tienda ${idx + 1}`).trim(),
+            nombre: String(b.nombre || '').trim(),
             contacto: String(b.contacto || b.whatsapp || '').trim(),
             whatsapp: String(b.whatsapp || b.contacto || '').trim(),
-            pin: String(b.pin || `${idx + 1}${idx + 1}${idx + 1}${idx + 1}`).trim(),
+            pin: String(b.pin || '').trim(),
             themeId: b.themeId || preset.id,
             accentColor: b.accentColor || preset.accentColor,
             activa: b.activa !== false
           };
         })
-      : [
-          {
-            id: 'suc_ixmicel_1',
-            nombre: 'Ixmicel 1',
-            pin: '1111',
-            contacto: '',
-            whatsapp: '',
-            themeId: 'sapphire_blue',
-            accentColor: '#3B82F6',
-            activa: true
-          },
-          {
-            id: 'suc_ixmicel_2',
-            nombre: 'Ixmicel 2',
-            pin: '2222',
-            contacto: '',
-            whatsapp: '',
-            themeId: 'electric_cyan',
-            accentColor: '#06B6D4',
-            activa: true
-          },
-          {
-            id: 'suc_ixmicell_3',
-            nombre: 'IxmiCell 3',
-            pin: '3333',
-            contacto: '',
-            whatsapp: '',
-            themeId: 'emerald_green',
-            accentColor: '#10B981',
-            activa: true
-          }
-        ];
+    : [];
 
   return {
     ...raw,
     surfaceTheme: surface,
     workshop: {
-      nombre: workshop.nombre || 'RedOne',
-      telefono: workshop.telefono || '',
-      direccion: workshop.direccion || 'Colonia El Carmen, Ixmiquilpan, Hidalgo',
-      pieTicket:
-        workshop.pieTicket ||
-        'Gracias por confiar en RedOne. Revise su equipo al momento de la entrega.',
+      nombre: workshop.nombre !== undefined ? String(workshop.nombre) : 'RedOne',
+      telefono: workshop.telefono !== undefined ? String(workshop.telefono) : '',
+      direccion: workshop.direccion !== undefined ? String(workshop.direccion) : '',
+      pieTicket: workshop.pieTicket !== undefined ? String(workshop.pieTicket) : '',
       logoDark: workshop.logoDark || 'assets/logo-dark.png',
       logoLight: workshop.logoLight || 'assets/logo-light.png'
     },
@@ -482,47 +449,54 @@ function getNormalizedConfig() {
     },
     labor: {
       android: {
-        entrada: roundMXN(androidLabor.entrada ?? raw.androidEntrada ?? 350),
-        media: roundMXN(androidLabor.media ?? raw.androidMedia ?? 500),
-        premium: roundMXN(androidLabor.premium ?? raw.androidPremium ?? 850)
+        entrada: roundMXN(androidLabor.entrada ?? raw.androidEntrada ?? 0),
+        media: roundMXN(androidLabor.media ?? raw.androidMedia ?? 0),
+        premium: roundMXN(androidLabor.premium ?? raw.androidPremium ?? 0)
       },
       iphone: {
-        entrada: roundMXN(iphoneLabor.entrada ?? raw.iphoneEntrada ?? 550),
-        media: roundMXN(iphoneLabor.media ?? raw.iphoneMedia ?? 800),
-        proMax: roundMXN(iphoneLabor.proMax ?? raw.iphoneProMax ?? 1100)
+        entrada: roundMXN(iphoneLabor.entrada ?? raw.iphoneEntrada ?? 0),
+        media: roundMXN(iphoneLabor.media ?? raw.iphoneMedia ?? 0),
+        proMax: roundMXN(iphoneLabor.proMax ?? raw.iphoneProMax ?? 0)
       },
       otros: {
-        laptop: roundMXN(otherLabor.laptop ?? 450),
-        impresora: roundMXN(otherLabor.impresora ?? 350),
-        general: roundMXN(otherLabor.general ?? 300)
+        laptop: roundMXN(otherLabor.laptop ?? 0),
+        impresora: roundMXN(otherLabor.impresora ?? 0),
+        general: roundMXN(otherLabor.general ?? 0)
       }
     },
     warranty: {
-      defaultFundPercent: Number(warranty.defaultFundPercent ?? 15),
-      discountThreshold: Number(warranty.discountThreshold ?? 20),
-      standardDays: Number(warranty.standardDays ?? 30),
+      defaultFundPercent: Number(warranty.defaultFundPercent ?? 0),
+      discountThreshold: Number(warranty.discountThreshold ?? 0),
+      standardDays: Number(warranty.standardDays ?? 0),
       fullWarrantyText:
-        warranty.fullWarrantyText || 'Garantía completa al 100% incluida',
+        warranty.fullWarrantyText !== undefined ? String(warranty.fullWarrantyText) : '',
       reducedWarrantyText:
-        warranty.reducedWarrantyText ||
-        'A partir de este momento solo cuenta con el 50% de garantía'
+        warranty.reducedWarrantyText !== undefined ? String(warranty.reducedWarrantyText) : ''
     },
     delivery: {
-      expressText: delivery.expressText || 'Mismo día (2 a 4 horas)',
-      normalText: delivery.normalText || '24 a 48 horas hábiles',
-      specialOrderText: delivery.specialOrderText || '2 a 4 días hábiles (sobre pedido)'
+      expressText: delivery.expressText !== undefined ? String(delivery.expressText) : '',
+      normalText: delivery.normalText !== undefined ? String(delivery.normalText) : '',
+      specialOrderText:
+        delivery.specialOrderText !== undefined ? String(delivery.specialOrderText) : ''
     },
     branches,
+    whatsappTemplates: {
+      ...DEFAULT_WHATSAPP_TEMPLATES,
+      ...whatsappTemplates
+    },
     whatsapp: {
       quoteTemplate:
-        whatsapp.quoteTemplate ||
-        'Hola {cliente}, te compartimos tu cotización en *RedOne* para tu *{equipo}*: Total *{total}* MXN. Tiempo estimado: {tiempo}. {garantia}',
+        whatsapp.quoteTemplate !== undefined
+          ? String(whatsapp.quoteTemplate)
+          : whatsappTemplates.presupuesto || DEFAULT_WHATSAPP_TEMPLATES.presupuesto,
       readyTemplate:
-        whatsapp.readyTemplate ||
-        'Hola {cliente}, tu equipo *{equipo}* (Folio {folio}) ya está *LISTO PARA ENTREGA* en *RedOne*. Saldo pendiente: *{saldo}* MXN.',
+        whatsapp.readyTemplate !== undefined
+          ? String(whatsapp.readyTemplate)
+          : whatsappTemplates.ordenLista || DEFAULT_WHATSAPP_TEMPLATES.ordenLista,
       receiptTemplate:
-        whatsapp.receiptTemplate ||
-        'Hola {cliente}, registramos tu orden *{folio}* en *RedOne* por *{equipo}*. Anticipo: *{anticipo}* MXN · Saldo: *{saldo}* MXN.'
+        whatsapp.receiptTemplate !== undefined
+          ? String(whatsapp.receiptTemplate)
+          : whatsappTemplates.ordenRecibida || DEFAULT_WHATSAPP_TEMPLATES.ordenRecibida
     },
     cloudSync: {
       enabled: cloudSync.enabled !== undefined ? Boolean(cloudSync.enabled) : true,
@@ -588,7 +562,7 @@ export async function renderConfiguracionView(container, session = {}) {
   }
 
   const uiState = {
-    openSections: new Set(['nube', 'temas', 'tiendas']),
+    openSections: new Set(['nube', 'temas', 'tiendas', 'taller']),
     editingBranchIdx: null,
     syncBusy: false,
     lastSyncMessage: ''
@@ -714,7 +688,7 @@ export async function renderConfiguracionView(container, session = {}) {
           ${uiState.syncBusy ? 'disabled' : ''}
         >
           <i class="fa-solid fa-database" aria-hidden="true"></i>
-          <span>Subir Todo (Inventario, Órdenes, Tiendas)</span>
+          <span>Subir Todo (Config, Inventario, Órdenes, Tiendas)</span>
         </button>
       </div>
 
@@ -735,17 +709,17 @@ export async function renderConfiguracionView(container, session = {}) {
         <div class="cfg-form-grid cols-4" style="align-items:end;">
           <div class="form-group">
             <label for="cfg-new-branch-name" class="form-label"><span>Nombre de la tienda *</span></label>
-            <input type="text" id="cfg-new-branch-name" class="form-input" placeholder="Ej. Ixmicel Local 3" />
+            <input type="text" id="cfg-new-branch-name" class="form-input" placeholder="Nombre de la tienda" />
           </div>
 
           <div class="form-group">
             <label for="cfg-new-branch-contact" class="form-label"><span>Contacto / Teléfono</span></label>
-            <input type="text" id="cfg-new-branch-contact" class="form-input" placeholder="Ej. Encargado / 772..." />
+            <input type="text" id="cfg-new-branch-contact" class="form-input" placeholder="Teléfono o contacto" />
           </div>
 
           <div class="form-group">
             <label for="cfg-new-branch-pin" class="form-label"><span>PIN de acceso *</span></label>
-            <input type="text" id="cfg-new-branch-pin" class="form-input form-input-mono font-bold" maxlength="10" placeholder="Ej. 6666" />
+            <input type="text" id="cfg-new-branch-pin" class="form-input form-input-mono font-bold" maxlength="10" placeholder="PIN (ej. 1111)" />
           </div>
 
           <div class="form-group">
@@ -765,13 +739,16 @@ export async function renderConfiguracionView(container, session = {}) {
       </div>
 
       <div class="cfg-branch-list" id="cfg-branch-list">
-        ${cfg.branches
-          .map((b, idx) => {
-            const preset = getThemePresetById(b.themeId);
-            const branchColor = b.accentColor || preset.accentColor;
-            const isEditing = uiState.editingBranchIdx === idx;
+        ${
+          cfg.branches.length === 0
+            ? `<div class="cfg-sub" style="padding:0.4rem 0;">No hay tiendas aliadas registradas todavía. Agrega una arriba.</div>`
+            : cfg.branches
+                .map((b, idx) => {
+                  const preset = getThemePresetById(b.themeId);
+                  const branchColor = b.accentColor || preset.accentColor;
+                  const isEditing = uiState.editingBranchIdx === idx;
 
-            return `
+                  return `
               <div class="cfg-branch-card" style="border-left:4px solid ${escapeHtml(branchColor)};">
                 <div class="cfg-branch-top">
                   <div class="cfg-branch-info">
@@ -844,8 +821,9 @@ export async function renderConfiguracionView(container, session = {}) {
                 }
               </div>
             `;
-          })
-          .join('')}
+                })
+                .join('')
+        }
       </div>
     `;
 
@@ -996,21 +974,21 @@ export async function renderConfiguracionView(container, session = {}) {
       <div class="cfg-form-grid cols-3">
         <div class="form-group">
           <label for="cfg-ws-name" class="form-label"><span>Nombre comercial</span></label>
-          <input type="text" id="cfg-ws-name" class="form-input" value="${escapeHtml(cfg.workshop.nombre)}" required />
+          <input type="text" id="cfg-ws-name" class="form-input" value="${escapeHtml(cfg.workshop.nombre)}" placeholder="Nombre de tu taller" />
         </div>
         <div class="form-group">
           <label for="cfg-ws-phone" class="form-label"><span>Teléfono / WhatsApp del taller</span></label>
-          <input type="text" id="cfg-ws-phone" class="form-input form-input-mono" value="${escapeHtml(cfg.workshop.telefono)}" placeholder="Ej. 7721234567" />
+          <input type="text" id="cfg-ws-phone" class="form-input form-input-mono" value="${escapeHtml(cfg.workshop.telefono)}" placeholder="Número de teléfono" />
         </div>
         <div class="form-group">
           <label for="cfg-ws-address" class="form-label"><span>Dirección / Ubicación</span></label>
-          <input type="text" id="cfg-ws-address" class="form-input" value="${escapeHtml(cfg.workshop.direccion)}" />
+          <input type="text" id="cfg-ws-address" class="form-input" value="${escapeHtml(cfg.workshop.direccion)}" placeholder="Dirección del taller" />
         </div>
       </div>
 
       <div class="form-group">
         <label for="cfg-ws-footer" class="form-label"><span>Mensaje legal / pie de ticket térmico</span></label>
-        <input type="text" id="cfg-ws-footer" class="form-input" value="${escapeHtml(cfg.workshop.pieTicket)}" />
+        <input type="text" id="cfg-ws-footer" class="form-input" value="${escapeHtml(cfg.workshop.pieTicket)}" placeholder="Mensaje de pie de ticket" />
       </div>
     `;
 
@@ -1024,15 +1002,15 @@ export async function renderConfiguracionView(container, session = {}) {
           <div class="cfg-form-grid cols-3">
             <div class="form-group">
               <label for="cfg-and-entrada" class="form-label"><span>Gama Entrada</span></label>
-              <input type="number" id="cfg-and-entrada" class="form-input form-input-mono" min="0" step="1" value="${cfg.labor.android.entrada}" required />
+              <input type="number" id="cfg-and-entrada" class="form-input form-input-mono" min="0" step="1" value="${cfg.labor.android.entrada}" />
             </div>
             <div class="form-group">
               <label for="cfg-and-media" class="form-label"><span>Gama Media</span></label>
-              <input type="number" id="cfg-and-media" class="form-input form-input-mono" min="0" step="1" value="${cfg.labor.android.media}" required />
+              <input type="number" id="cfg-and-media" class="form-input form-input-mono" min="0" step="1" value="${cfg.labor.android.media}" />
             </div>
             <div class="form-group">
               <label for="cfg-and-premium" class="form-label"><span>Gama Premium</span></label>
-              <input type="number" id="cfg-and-premium" class="form-input form-input-mono" min="0" step="1" value="${cfg.labor.android.premium}" required />
+              <input type="number" id="cfg-and-premium" class="form-input form-input-mono" min="0" step="1" value="${cfg.labor.android.premium}" />
             </div>
           </div>
         </div>
@@ -1045,15 +1023,15 @@ export async function renderConfiguracionView(container, session = {}) {
           <div class="cfg-form-grid cols-3">
             <div class="form-group">
               <label for="cfg-ios-entrada" class="form-label"><span>Entrada (7–12)</span></label>
-              <input type="number" id="cfg-ios-entrada" class="form-input form-input-mono" min="0" step="1" value="${cfg.labor.iphone.entrada}" required />
+              <input type="number" id="cfg-ios-entrada" class="form-input form-input-mono" min="0" step="1" value="${cfg.labor.iphone.entrada}" />
             </div>
             <div class="form-group">
               <label for="cfg-ios-media" class="form-label"><span>Serie Pro (12–18)</span></label>
-              <input type="number" id="cfg-ios-media" class="form-input form-input-mono" min="0" step="1" value="${cfg.labor.iphone.media}" required />
+              <input type="number" id="cfg-ios-media" class="form-input form-input-mono" min="0" step="1" value="${cfg.labor.iphone.media}" />
             </div>
             <div class="form-group">
               <label for="cfg-ios-promax" class="form-label"><span>Pro Max (12–18)</span></label>
-              <input type="number" id="cfg-ios-promax" class="form-input form-input-mono" min="0" step="1" value="${cfg.labor.iphone.proMax}" required />
+              <input type="number" id="cfg-ios-promax" class="form-input form-input-mono" min="0" step="1" value="${cfg.labor.iphone.proMax}" />
             </div>
           </div>
         </div>
@@ -1062,15 +1040,15 @@ export async function renderConfiguracionView(container, session = {}) {
       <div class="cfg-form-grid cols-3">
         <div class="form-group">
           <label for="cfg-other-laptop" class="form-label"><span>Base Laptops / PC (MXN)</span></label>
-          <input type="number" id="cfg-other-laptop" class="form-input form-input-mono" min="0" step="1" value="${cfg.labor.otros.laptop}" required />
+          <input type="number" id="cfg-other-laptop" class="form-input form-input-mono" min="0" step="1" value="${cfg.labor.otros.laptop}" />
         </div>
         <div class="form-group">
           <label for="cfg-other-printer" class="form-label"><span>Base Impresoras (MXN)</span></label>
-          <input type="number" id="cfg-other-printer" class="form-input form-input-mono" min="0" step="1" value="${cfg.labor.otros.impresora}" required />
+          <input type="number" id="cfg-other-printer" class="form-input form-input-mono" min="0" step="1" value="${cfg.labor.otros.impresora}" />
         </div>
         <div class="form-group">
           <label for="cfg-other-general" class="form-label"><span>Base Otros Equipos (MXN)</span></label>
-          <input type="number" id="cfg-other-general" class="form-input form-input-mono" min="0" step="1" value="${cfg.labor.otros.general}" required />
+          <input type="number" id="cfg-other-general" class="form-input form-input-mono" min="0" step="1" value="${cfg.labor.otros.general}" />
         </div>
       </div>
     `;
@@ -1082,26 +1060,26 @@ export async function renderConfiguracionView(container, session = {}) {
           <div class="cfg-form-grid cols-3">
             <div class="form-group">
               <label for="cfg-war-fund" class="form-label"><span>Fondo garantía (%)</span></label>
-              <input type="number" id="cfg-war-fund" class="form-input form-input-mono" min="0" max="50" step="1" value="${cfg.warranty.defaultFundPercent}" required />
+              <input type="number" id="cfg-war-fund" class="form-input form-input-mono" min="0" max="50" step="1" value="${cfg.warranty.defaultFundPercent}" />
             </div>
             <div class="form-group">
               <label for="cfg-war-threshold" class="form-label"><span>Umbral desc. (%)</span></label>
-              <input type="number" id="cfg-war-threshold" class="form-input form-input-mono" min="1" max="50" step="1" value="${cfg.warranty.discountThreshold}" required />
+              <input type="number" id="cfg-war-threshold" class="form-input form-input-mono" min="0" max="50" step="1" value="${cfg.warranty.discountThreshold}" />
             </div>
             <div class="form-group">
               <label for="cfg-war-days" class="form-label"><span>Días garantía</span></label>
-              <input type="number" id="cfg-war-days" class="form-input form-input-mono" min="0" max="365" step="1" value="${cfg.warranty.standardDays}" required />
+              <input type="number" id="cfg-war-days" class="form-input form-input-mono" min="0" max="365" step="1" value="${cfg.warranty.standardDays}" />
             </div>
           </div>
 
           <div class="form-group">
             <label for="cfg-war-full-text" class="form-label"><span>Leyenda garantía completa (&lt; umbral)</span></label>
-            <input type="text" id="cfg-war-full-text" class="form-input" value="${escapeHtml(cfg.warranty.fullWarrantyText)}" required />
+            <input type="text" id="cfg-war-full-text" class="form-input" value="${escapeHtml(cfg.warranty.fullWarrantyText)}" placeholder="Texto de garantía completa" />
           </div>
 
           <div class="form-group">
             <label for="cfg-war-reduced-text" class="form-label"><span>Leyenda garantía reducida (&ge; umbral)</span></label>
-            <input type="text" id="cfg-war-reduced-text" class="form-input" value="${escapeHtml(cfg.warranty.reducedWarrantyText)}" required />
+            <input type="text" id="cfg-war-reduced-text" class="form-input" value="${escapeHtml(cfg.warranty.reducedWarrantyText)}" placeholder="Texto de garantía reducida" />
           </div>
         </div>
 
@@ -1109,17 +1087,17 @@ export async function renderConfiguracionView(container, session = {}) {
           <div class="text-xs font-extrabold text-white">Tiempos Estimados de Entrega</div>
           <div class="form-group">
             <label for="cfg-del-express" class="form-label"><span>Servicio Express / En Stock</span></label>
-            <input type="text" id="cfg-del-express" class="form-input" value="${escapeHtml(cfg.delivery.expressText)}" required />
+            <input type="text" id="cfg-del-express" class="form-input" value="${escapeHtml(cfg.delivery.expressText)}" placeholder="Tiempo express" />
           </div>
 
           <div class="form-group">
             <label for="cfg-del-normal" class="form-label"><span>Servicio Estándar</span></label>
-            <input type="text" id="cfg-del-normal" class="form-input" value="${escapeHtml(cfg.delivery.normalText)}" required />
+            <input type="text" id="cfg-del-normal" class="form-input" value="${escapeHtml(cfg.delivery.normalText)}" placeholder="Tiempo estándar" />
           </div>
 
           <div class="form-group">
             <label for="cfg-del-special" class="form-label"><span>Pieza Sobre Pedido / Especial</span></label>
-            <input type="text" id="cfg-del-special" class="form-input" value="${escapeHtml(cfg.delivery.specialOrderText)}" required />
+            <input type="text" id="cfg-del-special" class="form-input" value="${escapeHtml(cfg.delivery.specialOrderText)}" placeholder="Tiempo sobre pedido" />
           </div>
         </div>
       </div>
@@ -1167,7 +1145,7 @@ export async function renderConfiguracionView(container, session = {}) {
             id: 'nube',
             icon: 'fa-cloud-arrow-up',
             title: 'Sincronización Nube (Google Sheets + Google Drive)',
-            description: 'Conecta tu Web App de Apps Script para sincronizar inventario, órdenes, caja y archivos en Drive.',
+            description: 'Conecta tu Web App de Apps Script para sincronizar configuración, inventario, órdenes, caja y archivos en Drive.',
             badgeText: cfg.cloudSync.enabled ? 'Activa' : 'Pausada',
             bodyHtml: cloudSyncBodyHtml
           })}
@@ -1230,12 +1208,12 @@ export async function renderConfiguracionView(container, session = {}) {
               </button>
               <button type="button" id="cfg-btn-reset-defaults" class="btn btn-danger btn-sm">
                 <i class="fa-solid fa-rotate-left" aria-hidden="true"></i>
-                <span>Restaurar Valores Base</span>
+                <span>Limpiar Campos (Conservar Admin y WhatsApp)</span>
               </button>
             </div>
             <button type="submit" class="btn btn-primary">
               <i class="fa-solid fa-floppy-disk" aria-hidden="true"></i>
-              <span>Guardar Toda la Configuración</span>
+              <span>Guardar y Respaldar en Google Sheets</span>
             </button>
           </div>
         </form>
@@ -1270,6 +1248,10 @@ export async function renderConfiguracionView(container, session = {}) {
       }
     });
 
+    const quoteTemplate = String(container.querySelector('#cfg-wa-quote')?.value ?? current.whatsapp.quoteTemplate);
+    const receiptTemplate = String(container.querySelector('#cfg-wa-receipt')?.value ?? current.whatsapp.receiptTemplate);
+    const readyTemplate = String(container.querySelector('#cfg-wa-ready')?.value ?? current.whatsapp.readyTemplate);
+
     return {
       ...current,
       surfaceTheme: surface,
@@ -1285,10 +1267,10 @@ export async function renderConfiguracionView(container, session = {}) {
       },
       workshop: {
         ...current.workshop,
-        nombre: String(container.querySelector('#cfg-ws-name')?.value || 'RedOne').trim() || 'RedOne',
-        telefono: String(container.querySelector('#cfg-ws-phone')?.value || '').trim(),
-        direccion: String(container.querySelector('#cfg-ws-address')?.value || '').trim(),
-        pieTicket: String(container.querySelector('#cfg-ws-footer')?.value || '').trim()
+        nombre: String(container.querySelector('#cfg-ws-name')?.value ?? ''),
+        telefono: String(container.querySelector('#cfg-ws-phone')?.value ?? '').trim(),
+        direccion: String(container.querySelector('#cfg-ws-address')?.value ?? '').trim(),
+        pieTicket: String(container.querySelector('#cfg-ws-footer')?.value ?? '').trim()
       },
       theme: {
         ...current.theme,
@@ -1305,45 +1287,52 @@ export async function renderConfiguracionView(container, session = {}) {
       },
       labor: {
         android: {
-          entrada: roundMXN(container.querySelector('#cfg-and-entrada')?.value ?? 350),
-          media: roundMXN(container.querySelector('#cfg-and-media')?.value ?? 500),
-          premium: roundMXN(container.querySelector('#cfg-and-premium')?.value ?? 850)
+          entrada: roundMXN(container.querySelector('#cfg-and-entrada')?.value ?? 0),
+          media: roundMXN(container.querySelector('#cfg-and-media')?.value ?? 0),
+          premium: roundMXN(container.querySelector('#cfg-and-premium')?.value ?? 0)
         },
         iphone: {
-          entrada: roundMXN(container.querySelector('#cfg-ios-entrada')?.value ?? 550),
-          media: roundMXN(container.querySelector('#cfg-ios-media')?.value ?? 800),
-          proMax: roundMXN(container.querySelector('#cfg-ios-promax')?.value ?? 1100)
+          entrada: roundMXN(container.querySelector('#cfg-ios-entrada')?.value ?? 0),
+          media: roundMXN(container.querySelector('#cfg-ios-media')?.value ?? 0),
+          proMax: roundMXN(container.querySelector('#cfg-ios-promax')?.value ?? 0)
         },
         otros: {
-          laptop: roundMXN(container.querySelector('#cfg-other-laptop')?.value ?? 450),
-          impresora: roundMXN(container.querySelector('#cfg-other-printer')?.value ?? 350),
-          general: roundMXN(container.querySelector('#cfg-other-general')?.value ?? 300)
+          laptop: roundMXN(container.querySelector('#cfg-other-laptop')?.value ?? 0),
+          impresora: roundMXN(container.querySelector('#cfg-other-printer')?.value ?? 0),
+          general: roundMXN(container.querySelector('#cfg-other-general')?.value ?? 0)
         }
       },
       warranty: {
-        defaultFundPercent: Math.min(50, Math.max(0, Number(container.querySelector('#cfg-war-fund')?.value ?? 15))),
-        discountThreshold: Math.min(50, Math.max(1, Number(container.querySelector('#cfg-war-threshold')?.value ?? 20))),
-        standardDays: Math.max(0, Number(container.querySelector('#cfg-war-days')?.value ?? 30)),
-        fullWarrantyText: String(container.querySelector('#cfg-war-full-text')?.value || '').trim(),
-        reducedWarrantyText: String(container.querySelector('#cfg-war-reduced-text')?.value || '').trim()
+        defaultFundPercent: Math.min(50, Math.max(0, Number(container.querySelector('#cfg-war-fund')?.value ?? 0))),
+        discountThreshold: Math.min(50, Math.max(0, Number(container.querySelector('#cfg-war-threshold')?.value ?? 0))),
+        standardDays: Math.max(0, Number(container.querySelector('#cfg-war-days')?.value ?? 0)),
+        fullWarrantyText: String(container.querySelector('#cfg-war-full-text')?.value ?? '').trim(),
+        reducedWarrantyText: String(container.querySelector('#cfg-war-reduced-text')?.value ?? '').trim()
       },
       delivery: {
-        expressText: String(container.querySelector('#cfg-del-express')?.value || '').trim(),
-        normalText: String(container.querySelector('#cfg-del-normal')?.value || '').trim(),
-        specialOrderText: String(container.querySelector('#cfg-del-special')?.value || '').trim()
+        expressText: String(container.querySelector('#cfg-del-express')?.value ?? '').trim(),
+        normalText: String(container.querySelector('#cfg-del-normal')?.value ?? '').trim(),
+        specialOrderText: String(container.querySelector('#cfg-del-special')?.value ?? '').trim()
       },
       whatsapp: {
-        quoteTemplate: String(container.querySelector('#cfg-wa-quote')?.value || '').trim(),
-        receiptTemplate: String(container.querySelector('#cfg-wa-receipt')?.value || '').trim(),
-        readyTemplate: String(container.querySelector('#cfg-wa-ready')?.value || '').trim()
+        quoteTemplate,
+        receiptTemplate,
+        readyTemplate
+      },
+      whatsappTemplates: {
+        ...DEFAULT_WHATSAPP_TEMPLATES,
+        ...(current.whatsappTemplates || {}),
+        presupuesto: quoteTemplate || DEFAULT_WHATSAPP_TEMPLATES.presupuesto,
+        ordenRecibida: receiptTemplate || DEFAULT_WHATSAPP_TEMPLATES.ordenRecibida,
+        ordenLista: readyTemplate || DEFAULT_WHATSAPP_TEMPLATES.ordenLista
       }
     };
   }
 
   function persistCloudSettingsFromDom() {
     const draft = collectDraftFromDom();
-    storageAdapter.saveConfig(draft);
-    return cloudSyncService.configure(draft.cloudSync);
+    storageAdapter.saveConfig(draft, { markDirty: true, triggerSync: false });
+    return cloudSyncService.configure(draft.cloudSync, { markDirty: false, triggerSync: false });
   }
 
   function bindEvents() {
@@ -1437,42 +1426,45 @@ export async function renderConfiguracionView(container, session = {}) {
     });
 
     container.querySelectorAll('[data-select-surface]').forEach((btn) => {
-      btn.addEventListener('click', () => {
+      btn.addEventListener('click', async () => {
         const surfaceId = btn.getAttribute('data-select-surface') || 'dark';
         const applied = applySurfacePreference(surfaceId);
         const draft = collectDraftFromDom();
         draft.surfaceTheme = applied;
         draft.theme.surface = applied;
-        storageAdapter.saveConfig(draft);
+        storageAdapter.saveConfig(draft, { markDirty: true, triggerSync: false });
+        await cloudSyncService.syncConfigNow(draft);
         const labelObj = SURFACE_OPTIONS.find((s) => s.id === applied);
         notifyRedOne(`Base visual "${labelObj?.nombre || applied}" aplicada.`, 'success');
-        paint();
+        await paint();
       });
     });
 
     container.querySelectorAll('[data-select-admin-theme]').forEach((btn) => {
-      btn.addEventListener('click', () => {
+      btn.addEventListener('click', async () => {
         const themeId = btn.getAttribute('data-select-admin-theme');
         const preset = getThemePresetById(themeId);
         const draft = collectDraftFromDom();
         draft.theme.themeId = preset.id;
         draft.theme.accentColor = preset.accentColor;
         draft.theme.roleThemes.ADMIN = preset.id;
-        storageAdapter.saveConfig(draft);
+        storageAdapter.saveConfig(draft, { markDirty: true, triggerSync: false });
         if (window.RedOne?.refreshTheme) window.RedOne.refreshTheme();
+        await cloudSyncService.syncConfigNow(draft);
         notifyRedOne(`Color de tema "${preset.nombre}" aplicado.`, 'success');
-        paint();
+        await paint();
       });
     });
 
-    container.querySelector('#cfg-theme-custom-hex')?.addEventListener('change', (e) => {
+    container.querySelector('#cfg-theme-custom-hex')?.addEventListener('change', async (e) => {
       const hex = e.target.value;
       const draft = collectDraftFromDom();
       draft.theme.accentColor = hex;
-      storageAdapter.saveConfig(draft);
+      storageAdapter.saveConfig(draft, { markDirty: true, triggerSync: false });
       if (window.RedOne?.refreshTheme) window.RedOne.refreshTheme();
+      await cloudSyncService.syncConfigNow(draft);
       notifyRedOne(`Color personalizado ${hex} aplicado.`, 'success');
-      paint();
+      await paint();
     });
 
     container.querySelector('#cfg-btn-add-branch')?.addEventListener('click', async () => {
@@ -1512,8 +1504,9 @@ export async function renderConfiguracionView(container, session = {}) {
       };
       draft.branches.push(newBranch);
 
-      storageAdapter.saveConfig(draft);
+      storageAdapter.saveConfig(draft, { markDirty: true, triggerSync: false });
       await cloudSyncService.saveAndSyncItem(STORES.BRANCHES, newBranch);
+      await cloudSyncService.syncConfigNow(draft);
       notifyRedOne(`Tienda aliada "${nombre}" agregada con PIN ${pin}.`, 'success');
       await paint();
     });
@@ -1565,8 +1558,9 @@ export async function renderConfiguracionView(container, session = {}) {
         };
         draft.branches[idx] = updatedBranch;
 
-        storageAdapter.saveConfig(draft);
+        storageAdapter.saveConfig(draft, { markDirty: true, triggerSync: false });
         await cloudSyncService.saveAndSyncItem(STORES.BRANCHES, updatedBranch);
+        await cloudSyncService.syncConfigNow(draft);
         uiState.editingBranchIdx = null;
         notifyRedOne(`Tienda "${nombre}" actualizada correctamente.`, 'success');
         await paint();
@@ -1579,8 +1573,9 @@ export async function renderConfiguracionView(container, session = {}) {
         const draft = collectDraftFromDom();
         if (!draft.branches[idx]) return;
         draft.branches[idx].activa = draft.branches[idx].activa === false;
-        storageAdapter.saveConfig(draft);
+        storageAdapter.saveConfig(draft, { markDirty: true, triggerSync: false });
         await cloudSyncService.saveAndSyncItem(STORES.BRANCHES, draft.branches[idx]);
+        await cloudSyncService.syncConfigNow(draft);
         notifyRedOne('Estado de tienda aliada actualizado.', 'info');
         await paint();
       });
@@ -1595,10 +1590,11 @@ export async function renderConfiguracionView(container, session = {}) {
         const removedName = removedBranch.nombre;
         draft.branches.splice(idx, 1);
         if (uiState.editingBranchIdx === idx) uiState.editingBranchIdx = null;
-        storageAdapter.saveConfig(draft);
+        storageAdapter.saveConfig(draft, { markDirty: true, triggerSync: false });
         if (removedBranch.id) {
           await cloudSyncService.deleteAndSyncItem(STORES.BRANCHES, removedBranch.id);
         }
+        await cloudSyncService.syncConfigNow(draft);
         notifyRedOne(`Tienda "${removedName}" eliminada.`, 'info');
         await paint();
       });
@@ -1607,12 +1603,15 @@ export async function renderConfiguracionView(container, session = {}) {
     container.querySelector('#cfg-main-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();
       const updated = collectDraftFromDom();
-      storageAdapter.saveConfig(updated);
+      storageAdapter.saveConfig(updated, { markDirty: true, triggerSync: false });
       applySurfacePreference(updated.surfaceTheme);
       if (window.RedOne?.refreshTheme) window.RedOne.refreshTheme();
       await syncBranchesToCloud(updated.branches);
+      const syncRes = await cloudSyncService.syncConfigNow(updated);
       notifyRedOne(
-        `Configuración de RedOne guardada (Entrada Android ${formatMXN(updated.labor.android.entrada)} / iPhone ${formatMXN(updated.labor.iphone.entrada)}).`,
+        syncRes?.ok
+          ? `Configuración guardada y respaldada en Google Sheets (Entrada Android ${formatMXN(updated.labor.android.entrada)} / iPhone ${formatMXN(updated.labor.iphone.entrada)}).`
+          : `Configuración guardada localmente (Entrada Android ${formatMXN(updated.labor.android.entrada)} / iPhone ${formatMXN(updated.labor.iphone.entrada)}).`,
         'success'
       );
       await paint();
@@ -1634,7 +1633,8 @@ export async function renderConfiguracionView(container, session = {}) {
 
     container.querySelector('#cfg-btn-reset-defaults')?.addEventListener('click', async () => {
       const prevBranches = getNormalizedConfig().branches || [];
-      storageAdapter.resetConfigToDefaults();
+      storageAdapter.resetConfigToDefaults({ preserveCloudSync: true });
+      await storageAdapter.ensureDefaultAdminSeed();
       applySurfacePreference('dark');
       uiState.editingBranchIdx = null;
       if (window.RedOne?.refreshTheme) window.RedOne.refreshTheme();
@@ -1646,7 +1646,8 @@ export async function renderConfiguracionView(container, session = {}) {
         }
       }
       await syncBranchesToCloud(nextCfg.branches);
-      notifyRedOne('Configuración restaurada a valores base en MXN.', 'info');
+      await cloudSyncService.syncConfigNow(nextCfg);
+      notifyRedOne('Campos limpiados: se conservaron Administrador (1234) y plantillas WhatsApp.', 'info');
       await paint();
     });
   }

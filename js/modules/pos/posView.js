@@ -18,6 +18,8 @@
  * - Envío de comprobante/ticket de venta por WhatsApp con teléfono opcional.
  * - Exclusivo Administrador: eliminación/cancelación de ventas registradas con
  *   devolución automática de stock al inventario y limpieza de movimiento en Caja.
+ * - Sincroniza ventas creadas o eliminadas con la nube (incluyendo ajustes
+ *   de stock vinculados), manteniendo el inventario completo/masivo manual.
  * - Compatible con todas las Bases Visuales (Blanco Puro, Negro Carbono,
  *   Gris Pizarra y Crema) y con cualquier Color de Tema (--theme-accent).
  * - Respeta Modo Mostrador ocultando costos internos, utilidades y controles
@@ -36,6 +38,7 @@ import {
   mountInventoryQuickPicker,
   unmountInventoryQuickPicker
 } from '../../services/inventoryQuickPicker.js';
+import { cloudSyncService } from '../../services/cloudSyncService.js';
 
 const DISCOUNT_PRESETS = [0, 10, 15, 20, 30, 50, 100];
 const POS_PRINT_STYLE_ID = 'redone-pos-thermal-print-style-v2';
@@ -512,10 +515,6 @@ export async function renderPosView(container, session) {
     return Array.from(set);
   };
 
-  /**
-   * Devuelve true si el usuario ya escribió una búsqueda, eligió categoría
-   * o pulsó explícitamente "Ver todo el catálogo".
-   */
   const isCatalogActivated = () => {
     return (
       showAllCatalog ||
@@ -524,9 +523,6 @@ export async function renderPosView(container, session) {
     );
   };
 
-  /**
-   * Filtrado prioritario por Código Numérico cuando el buscador inicia con dígitos
-   */
   const getFilteredInventory = () => {
     if (!isCatalogActivated()) return [];
 
@@ -1012,7 +1008,7 @@ export async function renderPosView(container, session) {
 
   /**
    * Elimina una venta (exclusivo Administrador), devuelve el stock al inventario
-   * y limpia su ingreso asociado en Corte de Caja.
+   * y limpia su ingreso asociado en Corte de Caja, sincronizando con la nube.
    */
   const handleDeleteSaleAsAdmin = async (saleId) => {
     if (!canDeleteSales) {
@@ -1039,11 +1035,17 @@ export async function renderPosView(container, session) {
             const invItem = inventoryItems.find((it) => String(it.id) === String(line.inventoryId));
             if (invItem) {
               const restoredStock = Math.max(0, Number(invItem.stock ?? 0) + Number(line.cantidad || 0));
-              const savedInv = await storageAdapter.saveItem(STORES.INVENTORY, {
+              const updatedInvPayload = {
                 ...invItem,
                 stock: restoredStock,
                 updatedAt: nowIso
-              });
+              };
+              const savedInvRes = await cloudSyncService.saveAndSyncItem(
+                STORES.INVENTORY,
+                updatedInvPayload,
+                { forceSync: true }
+              );
+              const savedInv = savedInvRes.record || updatedInvPayload;
               inventoryItems = inventoryItems.map((it) =>
                 String(it.id) === String(invItem.id) ? savedInv : it
               );
@@ -1058,11 +1060,11 @@ export async function renderPosView(container, session) {
           (m) => String(m.folioReferencia || '').trim() === String(saleToDelete.folio).trim()
         );
         for (const mov of linkedCashMoves) {
-          await storageAdapter.deleteItem(STORES.CASH_MOVEMENTS, mov.id);
+          await cloudSyncService.deleteAndSyncItem(STORES.CASH_MOVEMENTS, mov.id);
         }
       }
 
-      await storageAdapter.deleteItem(STORES.SALES, saleToDelete.id);
+      await cloudSyncService.deleteAndSyncItem(STORES.SALES, saleToDelete.id);
       salesHistory = salesHistory.filter((s) => String(s.id) !== String(saleToDelete.id));
 
       if (lastCompletedSale && String(lastCompletedSale.id) === String(saleToDelete.id)) {
@@ -1073,7 +1075,7 @@ export async function renderPosView(container, session) {
       renderInventoryCatalog();
       renderRecentSales();
       window.RedOne?.toast?.(
-        `Venta ${saleToDelete.folio} eliminada y stock restaurado correctamente.`,
+        `Venta ${saleToDelete.folio} eliminada y sincronizada.`,
         'info'
       );
     } catch (err) {
@@ -1662,7 +1664,7 @@ export async function renderPosView(container, session) {
     renderCart();
   });
 
-  // --- Finalizar Venta, Descontar Stock y Registrar en Caja (Rubro POS) ---
+  // --- Finalizar Venta, Descontar Stock, Registrar en Caja (Rubro POS) y Sincronizar ---
   container.querySelector('#btn-pos-checkout')?.addEventListener('click', async () => {
     if (cart.length === 0) {
       window.RedOne?.toast?.('Agrega al menos un producto o venta libre al carrito.', 'warning');
@@ -1714,11 +1716,17 @@ export async function renderPosView(container, session) {
           const invItem = inventoryItems.find((it) => String(it.id) === String(line.inventoryId));
           if (invItem) {
             const nextStock = Math.max(0, Number(invItem.stock ?? 0) - line.cantidad);
-            const savedInv = await storageAdapter.saveItem(STORES.INVENTORY, {
+            const updatedInvPayload = {
               ...invItem,
               stock: nextStock,
               updatedAt: nowIso
-            });
+            };
+            const savedInvRes = await cloudSyncService.saveAndSyncItem(
+              STORES.INVENTORY,
+              updatedInvPayload,
+              { forceSync: true }
+            );
+            const savedInv = savedInvRes.record || updatedInvPayload;
             inventoryItems = inventoryItems.map((it) =>
               String(it.id) === String(invItem.id) ? savedInv : it
             );
@@ -1726,11 +1734,12 @@ export async function renderPosView(container, session) {
         }
       }
 
-      const savedSale = await storageAdapter.saveItem(STORES.SALES, saleRecord);
+      const savedSaleRes = await cloudSyncService.saveAndSyncItem(STORES.SALES, saleRecord);
+      const savedSale = savedSaleRes.record || saleRecord;
       salesHistory.unshift(savedSale);
       lastCompletedSale = savedSale;
 
-      await recordCashMovement({
+      const cashMov = await recordCashMovement({
         tipo: 'INGRESO',
         rubro: 'POS',
         origen: 'POS',
@@ -1741,6 +1750,9 @@ export async function renderPosView(container, session) {
         folioReferencia: folio,
         usuario: session?.name || 'Staff RedOne'
       });
+      if (cashMov) {
+        await cloudSyncService.saveAndSyncItem(STORES.CASH_MOVEMENTS, cashMov, { forceSync: true });
+      }
 
       cart = [];
       discountPercent = 0;
@@ -1766,7 +1778,10 @@ export async function renderPosView(container, session) {
       renderCart();
       renderRecentSales();
 
-      window.RedOne?.toast?.(`Venta ${folio} cobrada por ${formatMXN(totals.total)}`, 'success');
+      window.RedOne?.toast?.(
+        `Venta ${folio} cobrada por ${formatMXN(totals.total)}${savedSaleRes.synced ? ' · Sincronizada' : ''}`,
+        'success'
+      );
 
       openPosSaleTicketModal(savedSale);
     } catch (err) {

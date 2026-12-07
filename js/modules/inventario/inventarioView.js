@@ -21,6 +21,9 @@
  * - Exportación independiente exclusiva de Administrador en Vista Completa:
  *     1. Exportar Todo el Inventario a CSV / Excel (UTF-8 BOM, MXN).
  *     2. Exportar Lista de Faltantes / Surtido (Stock Bajo + Agotados).
+ * - Sincroniza con la nube (cloudSyncService) las altas, ediciones, ajustes +/-
+ *   y eliminaciones puntuales de artículos, manteniendo las cargas masivas y el
+ *   inventario completo únicamente manuales desde Configuración.
  * - Compatible con todas las Bases Visuales (Blanco Puro, Negro Carbono,
  *   Gris Pizarra y Crema) y con cualquier Color de Tema (--theme-accent).
  * - Respeta Modo Mostrador ocultando costos internos, exportación y edición.
@@ -31,6 +34,7 @@ import { registerRoute } from '../../core/router.js';
 import { canViewInternalCosts, isAdmin } from '../../core/permissions.js';
 import { storageAdapter, STORES } from '../../services/storageAdapter.js';
 import { formatMXN } from '../../services/orderService.js';
+import { cloudSyncService } from '../../services/cloudSyncService.js';
 
 const CATEGORY_CARDS_META = [
   { id: 'Pantallas / Displays', label: 'Pantallas / Displays', shortLabel: 'Pantalla / Display', icon: 'fa-mobile-screen-button', accent: '#38BDF8' },
@@ -1287,7 +1291,6 @@ export async function renderInventarioView(container, session) {
       });
     });
 
-    // Listeners específicos de Cargadores
     cardEl.querySelectorAll('[data-chg-dev]').forEach((btn) => {
       btn.addEventListener('click', () => {
         formState.chargerDevice = btn.getAttribute('data-chg-dev') || 'Teléfono';
@@ -1334,7 +1337,6 @@ export async function renderInventarioView(container, session) {
       });
     });
 
-    // Listeners específicos de Accesorios / Gadgets
     cardEl.querySelectorAll('[data-acc-type]').forEach((btn) => {
       btn.addEventListener('click', () => {
         formState.accessoryType = btn.getAttribute('data-acc-type') || 'Soporte para Auto';
@@ -1343,7 +1345,6 @@ export async function renderInventarioView(container, session) {
       });
     });
 
-    // Listeners específicos de Otros
     cardEl.querySelectorAll('[data-other-sub]').forEach((btn) => {
       btn.addEventListener('click', () => {
         formState.otherSubtype = btn.getAttribute('data-other-sub') || 'Refacciones Varias';
@@ -1541,7 +1542,7 @@ export async function renderInventarioView(container, session) {
     try {
       if (editingItemId) {
         const existing = items.find((it) => String(it.id) === String(editingItemId));
-        const saved = await storageAdapter.saveItem(STORES.INVENTORY, {
+        const updatedPayload = {
           ...existing,
           ...extraMetadata,
           codigoNumerico: numericCode,
@@ -1553,11 +1554,20 @@ export async function renderInventarioView(container, session) {
           stock,
           stockMinimo,
           updatedAt: nowIso
-        });
+        };
+        const savedRes = await cloudSyncService.saveAndSyncItem(
+          STORES.INVENTORY,
+          updatedPayload,
+          { forceSync: true }
+        );
+        const saved = savedRes.record || updatedPayload;
         items = items.map((it) => (String(it.id) === String(editingItemId) ? saved : it));
-        window.RedOne?.toast?.(`Artículo #${numericCode} (${nombre}) actualizado.`, 'success');
+        window.RedOne?.toast?.(
+          `Artículo #${numericCode} (${nombre}) actualizado${savedRes.synced ? ' y sincronizado' : ''}.`,
+          'success'
+        );
       } else {
-        const created = await storageAdapter.saveItem(STORES.INVENTORY, {
+        const newPayload = {
           id: `INV-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           ...extraMetadata,
           codigoNumerico: numericCode,
@@ -1570,9 +1580,18 @@ export async function renderInventarioView(container, session) {
           stockMinimo,
           createdAt: nowIso,
           updatedAt: nowIso
-        });
+        };
+        const createdRes = await cloudSyncService.saveAndSyncItem(
+          STORES.INVENTORY,
+          newPayload,
+          { forceSync: true }
+        );
+        const created = createdRes.record || newPayload;
         items.push(created);
-        window.RedOne?.toast?.(`#${numericCode} ${nombre} guardado en inventario.`, 'success');
+        window.RedOne?.toast?.(
+          `#${numericCode} ${nombre} guardado en inventario${createdRes.synced ? ' y sincronizado' : ''}.`,
+          'success'
+        );
       }
 
       items.sort((a, b) => {
@@ -2073,11 +2092,17 @@ export async function renderInventarioView(container, session) {
           const found = items.find((it) => String(it.id) === String(id));
           if (!found) return;
           const nextStock = Math.max(0, Number(found.stock ?? 0) - 1);
-          const saved = await storageAdapter.saveItem(STORES.INVENTORY, {
+          const updatedPayload = {
             ...found,
             stock: nextStock,
             updatedAt: new Date().toISOString()
-          });
+          };
+          const savedRes = await cloudSyncService.saveAndSyncItem(
+            STORES.INVENTORY,
+            updatedPayload,
+            { forceSync: true }
+          );
+          const saved = savedRes.record || updatedPayload;
           items = items.map((it) =>
             String(it.id) === String(id) ? { ...saved, categoria: normalizeCategoryName(saved.categoria) } : it
           );
@@ -2093,11 +2118,17 @@ export async function renderInventarioView(container, session) {
           const found = items.find((it) => String(it.id) === String(id));
           if (!found) return;
           const nextStock = Math.max(0, Number(found.stock ?? 0) + 1);
-          const saved = await storageAdapter.saveItem(STORES.INVENTORY, {
+          const updatedPayload = {
             ...found,
             stock: nextStock,
             updatedAt: new Date().toISOString()
-          });
+          };
+          const savedRes = await cloudSyncService.saveAndSyncItem(
+            STORES.INVENTORY,
+            updatedPayload,
+            { forceSync: true }
+          );
+          const saved = savedRes.record || updatedPayload;
           items = items.map((it) =>
             String(it.id) === String(id) ? { ...saved, categoria: normalizeCategoryName(saved.categoria) } : it
           );
@@ -2126,7 +2157,7 @@ export async function renderInventarioView(container, session) {
           );
           if (!ok) return;
 
-          await storageAdapter.deleteItem(STORES.INVENTORY, found.id);
+          await cloudSyncService.deleteAndSyncItem(STORES.INVENTORY, found.id);
           items = items.filter((it) => String(it.id) !== String(found.id));
           if (editingItemId === found.id) {
             isFormExpanded = false;
@@ -2135,7 +2166,7 @@ export async function renderInventarioView(container, session) {
           renderKpis();
           renderCategoryFolders();
           renderItemsList();
-          window.RedOne?.toast?.('Artículo eliminado del inventario.', 'info');
+          window.RedOne?.toast?.('Artículo eliminado del inventario y sincronizado.', 'info');
         });
       });
     }

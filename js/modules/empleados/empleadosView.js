@@ -7,13 +7,16 @@
  * - Permite crear, editar, activar/desactivar y eliminar cuentas de personal
  *   con rol ADMIN, TECNICO o MOSTRADOR, PIN de respaldo y Patrón Táctil 3x3
  *   interactivo.
+ * - Sincroniza con la nube (cloudSyncService) las altas, ediciones, cambios
+ *   de estado y eliminaciones de personal, manteniendo las cargas masivas y el
+ *   inventario completo únicamente manuales desde Configuración.
  * - Marca limpia: RedOne (sin R1) · Moneda: Pesos Mexicanos ($0.00 MXN).
  */
 
 import { registerRoute } from '../../core/router.js';
 import { storageAdapter, STORES } from '../../services/storageAdapter.js';
-import { isAdmin, isCounterModeActive } from '../../core/permissions.js';
-import { ROLES } from '../../core/permissions.js';
+import { isAdmin, isCounterModeActive, ROLES } from '../../core/permissions.js';
+import { cloudSyncService } from '../../services/cloudSyncService.js';
 
 const EMPLEADOS_STYLE_ID = 'redone-empleados-styles';
 
@@ -497,7 +500,8 @@ export async function renderEmpleadosView(container, session = {}) {
       ? sortedEmployees.find((item) => item.id === empleadosUiState.editingId) || {}
       : {};
 
-    await storageAdapter.saveItem(STORES.EMPLOYEES, {
+    const wasEditing = Boolean(empleadosUiState.editingId);
+    const payload = {
       ...previousRecord,
       id: empleadosUiState.editingId || undefined,
       nombre,
@@ -507,11 +511,20 @@ export async function renderEmpleadosView(container, session = {}) {
       pin,
       pattern: [...draftPattern],
       activo,
-      notas
-    });
+      notas,
+      updatedAt: new Date().toISOString()
+    };
+
+    const savedRes = await cloudSyncService.saveAndSyncItem(
+      STORES.EMPLOYEES,
+      payload,
+      { forceSync: true }
+    );
 
     notifyRedOne(
-      empleadosUiState.editingId ? 'Empleado actualizado correctamente.' : 'Empleado registrado en RedOne.',
+      wasEditing
+        ? `Empleado actualizado${savedRes.synced ? ' y sincronizado' : ''}.`
+        : `Empleado registrado en RedOne${savedRes.synced ? ' y sincronizado' : ''}.`,
       'success'
     );
     resetEmpleadosForm();
@@ -540,12 +553,20 @@ export async function renderEmpleadosView(container, session = {}) {
         return;
       }
 
-      await storageAdapter.saveItem(STORES.EMPLOYEES, {
-        ...target,
-        activo: nextActive
-      });
+      const savedRes = await cloudSyncService.saveAndSyncItem(
+        STORES.EMPLOYEES,
+        {
+          ...target,
+          activo: nextActive,
+          updatedAt: new Date().toISOString()
+        },
+        { forceSync: true }
+      );
 
-      notifyRedOne(`Cuenta ${nextActive ? 'activada' : 'desactivada'}.`, 'info');
+      notifyRedOne(
+        `Cuenta ${nextActive ? 'activada' : 'desactivada'}${savedRes.synced ? ' y sincronizada' : ''}.`,
+        'info'
+      );
       await renderEmpleadosView(container, session);
     });
   });
@@ -554,11 +575,11 @@ export async function renderEmpleadosView(container, session = {}) {
     btn.addEventListener('click', async () => {
       const id = btn.getAttribute('data-emp-delete');
       if (!id || sortedEmployees.length <= 1) return;
-      await storageAdapter.deleteItem(STORES.EMPLOYEES, id);
+      await cloudSyncService.deleteAndSyncItem(STORES.EMPLOYEES, id);
       if (empleadosUiState.editingId === id) {
         resetEmpleadosForm();
       }
-      notifyRedOne('Empleado eliminado.', 'info');
+      notifyRedOne('Empleado eliminado y sincronizado.', 'info');
       await renderEmpleadosView(container, session);
     });
   });

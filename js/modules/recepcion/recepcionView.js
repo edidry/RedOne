@@ -17,6 +17,8 @@
  *   en el ticket del cliente.
  * - Botón flotante de Inventario Rápido: descuenta stock al guardar la orden
  *   y permite devolver stock al eliminar la orden (releaseOrderInventoryStock).
+ * - Sincroniza automáticamente las órdenes creadas/editadas en la nube y
+ *   refleja ajustes de stock vinculados al guardar la orden.
  * - Soporta borrador enviado desde el Cotizador y edición de órdenes existentes.
  * - Acceso directo tras guardar para imprimir Ticket Cliente o Imprimir QR.
  * - Compatible con todas las Bases Visuales y Colores de Tema (--theme-accent).
@@ -40,6 +42,7 @@ import {
   unmountInventoryQuickPicker,
   adjustInventoryStockById
 } from '../../services/inventoryQuickPicker.js';
+import { cloudSyncService } from '../../services/cloudSyncService.js';
 
 const REC_STYLE_ID = 'redone-recepcion-accordion-styles-v4';
 
@@ -89,8 +92,16 @@ function extractOrderInventoryIds(order = {}) {
  */
 export async function releaseOrderInventoryStock(order) {
   const ids = extractOrderInventoryIds(order);
+  const touchedIds = new Set();
   for (const invId of ids) {
     await adjustInventoryStockById(invId, 1);
+    touchedIds.add(invId);
+  }
+  for (const invId of touchedIds) {
+    const updatedPart = await storageAdapter.getById(STORES.INVENTORY, invId);
+    if (updatedPart) {
+      await cloudSyncService.saveAndSyncItem(STORES.INVENTORY, updatedPart, { forceSync: true });
+    }
   }
 }
 
@@ -102,6 +113,8 @@ async function applyInventoryDeltaForOrder(prevIds = [], nextIds = []) {
   nextIds.forEach((id) => nextCounts.set(id, (nextCounts.get(id) || 0) + 1));
 
   const allIds = new Set([...prevCounts.keys(), ...nextCounts.keys()]);
+  const changedIds = new Set();
+
   for (const id of allIds) {
     const before = prevCounts.get(id) || 0;
     const after = nextCounts.get(id) || 0;
@@ -110,10 +123,19 @@ async function applyInventoryDeltaForOrder(prevIds = [], nextIds = []) {
       for (let i = 0; i < diff; i++) {
         await adjustInventoryStockById(id, -1);
       }
+      changedIds.add(id);
     } else if (diff < 0) {
       for (let i = 0; i < Math.abs(diff); i++) {
         await adjustInventoryStockById(id, 1);
       }
+      changedIds.add(id);
+    }
+  }
+
+  for (const id of changedIds) {
+    const updatedPart = await storageAdapter.getById(STORES.INVENTORY, id);
+    if (updatedPart) {
+      await cloudSyncService.saveAndSyncItem(STORES.INVENTORY, updatedPart, { forceSync: true });
     }
   }
 }
@@ -1602,9 +1624,12 @@ export async function renderRecepcionView(container, session) {
 
     try {
       const wasEditing = Boolean(editingOrder);
-      lastCreatedOrder = wasEditing
+      const savedOrder = wasEditing
         ? await updateOrderFull(editingOrder.id, payload, session)
         : await createServiceOrder(payload, session);
+
+      const syncOrderRes = await cloudSyncService.saveAndSyncItem(STORES.ORDERS, savedOrder);
+      lastCreatedOrder = syncOrderRes.record || savedOrder;
 
       await applyInventoryDeltaForOrder(
         wasEditing ? previousOrderInventoryIds : [],
@@ -1620,7 +1645,7 @@ export async function renderRecepcionView(container, session) {
       if (submitLabelEl) submitLabelEl.textContent = 'Registrar Orden';
 
       window.RedOne?.toast?.(
-        `Orden ${lastCreatedOrder.folio} ${wasEditing ? 'actualizada' : 'registrada'} correctamente`,
+        `Orden ${lastCreatedOrder.folio} ${wasEditing ? 'actualizada' : 'registrada'}${syncOrderRes.synced ? ' y sincronizada' : ''}`,
         'success'
       );
 

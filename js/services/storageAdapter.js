@@ -5,10 +5,10 @@
  * ============================================================================
  * - Capa desacoplada lista para sincronizar con Google Sheets + Google Drive
  *   (vía Google Apps Script Web App) sin modificar ninguna vista del frontend.
- * - Persistencia primaria en IndexedDB ('RedOneDB') con respaldo automático en
- *   localStorage.
- * - Incluye catálogo de temas/colores (THEME_CATALOG) asignables por rol,
- *   por empleado individual y por cada Tienda Aliada B2B.
+ * - Persistencia primaria en IndexedDB ('RedOneDB') con respaldo sincronizado
+ *   en localStorage y gancho de sincronización hacia cloudSyncService.
+ * - Configuración inicial en blanco en campos editables, conservando
+ *   Administrador (PIN 1234) y plantillas de WhatsApp.
  * - Marca limpia: RedOne (sin R1).
  * - Moneda estricta: Pesos Mexicanos ($0.00 MXN).
  */
@@ -16,6 +16,7 @@
 const DB_NAME = 'RedOneDB';
 const DB_VERSION = 2;
 const CONFIG_STORAGE_KEY = 'redone_config_v5';
+const CONFIG_DIRTY_KEY = 'redone_config_dirty_v5';
 const FALLBACK_PREFIX = 'redone_store_v5_';
 
 export const STORES = {
@@ -82,16 +83,38 @@ export const THEME_CATALOG = [
 
 const ALL_STORE_NAMES = Object.values(STORES);
 
+export const DEFAULT_WHATSAPP_TEMPLATES = {
+  presupuesto:
+    'Hola *{cliente}*, te compartimos tu cotización en *RedOne* para tu *{equipo}*:\n\n' +
+    '• *Opción 1 (Pantalla INCELL):* {totalIncell}\n' +
+    '• *Opción 2 (Pantalla OLED / Original):* {totalOled}\n' +
+    '• *Tiempo estimado de entrega:* {tiempoEntrega}\n' +
+    '• *Garantía:* {garantiaTexto}\n\n' +
+    '¿Con cuál opción deseas que agendemos tu reparación?',
+  ordenRecibida:
+    'Hola *{cliente}*, confirmamos la recepción de tu *{equipo}* en *RedOne*.\n' +
+    '• *Folio:* {folio}\n' +
+    '• *Servicio:* {servicio}\n' +
+    '• *Total:* {total} | *Anticipo:* {anticipo} | *Saldo:* {saldo}\n' +
+    '• *Entrega estimada:* {tiempoEntrega}\n' +
+    '• *Observación de accesorios:* {accesoriosFaltantes}',
+  ordenLista:
+    '¡Hola *{cliente}*! Tu equipo *{equipo}* (Folio *{folio}*) ya está *LISTO* para entrega en *RedOne*.\n' +
+    '• *Saldo pendiente a liquidar:* {saldo}\n' +
+    'Te esperamos en horario de atención.',
+  ordenEntregada:
+    'Gracias por tu preferencia en *RedOne*, *{cliente}*. Confirmamos la entrega de tu *{equipo}* (Folio *{folio}*).'
+};
+
 export const DEFAULT_CONFIG = {
   workshop: {
     nombre: 'RedOne',
-    slogan: 'Servicio Técnico Especializado y Accesorios',
-    telefono: '7720000000',
-    direccion: 'Colonia El Carmen, Ixmiquilpan, Hidalgo',
+    slogan: '',
+    telefono: '',
+    direccion: '',
     ticketSize: '58mm',
-    garantiaDias: 30,
-    clausulaExclusionAccesorios:
-      'NO SE RECIBE: Tarjeta SIM, Memoria SD, Funda ni Cargador. RedOne no se hace responsable por accesorios no declarados en este comprobante.'
+    garantiaDias: 0,
+    clausulaExclusionAccesorios: ''
   },
   theme: {
     accentColor: '#EF4444',
@@ -110,98 +133,39 @@ export const DEFAULT_CONFIG = {
   },
   rates: {
     android: {
-      baja: 350,
-      media: 500,
-      alta: 850
+      baja: 0,
+      media: 0,
+      alta: 0
     },
     iphone: {
-      nivel1: 550,
-      nivel2: 800,
-      nivel3: 1100
+      nivel1: 0,
+      nivel2: 0,
+      nivel3: 0
     },
     otrasCategorias: {
-      laptops: 650,
-      impresoras: 450,
-      otros: 350
+      laptops: 0,
+      impresoras: 0,
+      otros: 0
     },
-    otrasReparacionesBase: 300
+    otrasReparacionesBase: 0
   },
   warrantyRules: {
-    incellFundPercent: 30,
-    oledFundPercent: 20,
-    discountHalfWarrantyThreshold: 20
+    incellFundPercent: 0,
+    oledFundPercent: 0,
+    discountHalfWarrantyThreshold: 0
   },
   catalogs: {
-    deliveryTimes: [
-      'Mismo día (2 a 4 horas)',
-      '24 horas (pieza bajo pedido)',
-      '2 a 3 días hábiles',
-      'Inmediato (1 hora)'
-    ]
+    deliveryTimes: []
   },
-  branches: [
-    {
-      id: 'suc_ixmicel_1',
-      nombre: 'Ixmicel 1',
-      pin: '1111',
-      contacto: '',
-      whatsapp: '',
-      themeId: 'sapphire_blue',
-      accentColor: '#3B82F6',
-      descuentoDefault: 15,
-      activa: true
-    },
-    {
-      id: 'suc_ixmicel_2',
-      nombre: 'Ixmicel 2',
-      pin: '2222',
-      contacto: '',
-      whatsapp: '',
-      themeId: 'electric_cyan',
-      accentColor: '#06B6D4',
-      descuentoDefault: 15,
-      activa: true
-    },
-    {
-      id: 'suc_ixmicell_3',
-      nombre: 'IxmiCell 3',
-      pin: '3333',
-      contacto: '',
-      whatsapp: '',
-      themeId: 'emerald_green',
-      accentColor: '#10B981',
-      descuentoDefault: 15,
-      activa: true
-    }
-  ],
-  whatsappTemplates: {
-    presupuesto:
-      'Hola *{cliente}*, te compartimos tu cotización en *RedOne* para tu *{equipo}*:\n\n' +
-      '• *Opción 1 (Pantalla INCELL):* {totalIncell}\n' +
-      '• *Opción 2 (Pantalla OLED / Original):* {totalOled}\n' +
-      '• *Tiempo estimado de entrega:* {tiempoEntrega}\n' +
-      '• *Garantía:* {garantiaTexto}\n\n' +
-      '¿Con cuál opción deseas que agendemos tu reparación?',
-    ordenRecibida:
-      'Hola *{cliente}*, confirmamos la recepción de tu *{equipo}* en *RedOne*.\n' +
-      '• *Folio:* {folio}\n' +
-      '• *Servicio:* {servicio}\n' +
-      '• *Total:* {total} | *Anticipo:* {anticipo} | *Saldo:* {saldo}\n' +
-      '• *Entrega estimada:* {tiempoEntrega}\n' +
-      '• *Observación de accesorios:* {accesoriosFaltantes}',
-    ordenLista:
-      '¡Hola *{cliente}*! Tu equipo *{equipo}* (Folio *{folio}*) ya está *LISTO* para entrega en *RedOne*.\n' +
-      '• *Saldo pendiente a liquidar:* {saldo}\n' +
-      'Te esperamos en horario de atención.',
-    ordenEntregada:
-      'Gracias por tu preferencia en *RedOne*, *{cliente}*. Confirmamos la entrega de tu *{equipo}* (Folio *{folio}*).'
-  },
+  branches: [],
+  whatsappTemplates: { ...DEFAULT_WHATSAPP_TEMPLATES },
   cloudSync: {
     enabled: false,
     appsScriptUrl: '',
     googleDriveFolderId: '',
     lastSyncAt: null
-  }
+  },
+  configUpdatedAt: ''
 };
 
 export function getThemePresetById(themeId) {
@@ -236,7 +200,46 @@ class StorageAdapter {
   constructor() {
     this.db = null;
     this.useLocalFallback = false;
+    this.syncHook = null;
     this.config = this.loadConfigFromLocal();
+  }
+
+  setSyncHook(fn) {
+    this.syncHook = typeof fn === 'function' ? fn : null;
+  }
+
+  notifySync(storeName, recordOrConfig, deletedId = null) {
+    if (!this.syncHook) return;
+    try {
+      this.syncHook({ storeName, record: recordOrConfig, deletedId });
+    } catch (err) {
+      console.warn('[RedOne Storage] Error en gancho de sincronización:', err);
+    }
+  }
+
+  normalizeBranches(rawBranches) {
+    if (!Array.isArray(rawBranches)) return [];
+    return rawBranches
+      .filter((b) => b && (b.nombre || b.id))
+      .map((b, idx) => {
+        const fallbackPreset = THEME_CATALOG[idx % THEME_CATALOG.length] || THEME_CATALOG[0];
+        const chosenPreset = b?.themeId ? getThemePresetById(b.themeId) : fallbackPreset;
+        const activaVal =
+          b.activa === false || String(b.activa).toLowerCase() === 'false' ? false : true;
+        return {
+          ...b,
+          id: String(b.id || `b2b_${idx + 1}`).trim(),
+          nombre: String(b.nombre || '').trim(),
+          pin: String(b?.pin || '').trim(),
+          contacto: String(b?.contacto || '').trim(),
+          whatsapp: String(b?.whatsapp || b?.contacto || '').trim(),
+          themeId: b?.themeId || chosenPreset.id,
+          accentColor: b?.accentColor || chosenPreset.accentColor,
+          descuentoDefault: Number(b?.descuentoDefault ?? 15) || 0,
+          activa: activaVal,
+          updatedAt: b?.updatedAt || ''
+        };
+      });
   }
 
   loadConfigFromLocal() {
@@ -245,19 +248,12 @@ class StorageAdapter {
       if (!raw) return deepMerge({}, DEFAULT_CONFIG);
       const parsed = JSON.parse(raw);
       const merged = deepMerge(DEFAULT_CONFIG, parsed);
+      merged.whatsappTemplates = deepMerge(
+        DEFAULT_WHATSAPP_TEMPLATES,
+        parsed?.whatsappTemplates || {}
+      );
       if (parsed && Array.isArray(parsed.branches)) {
-        merged.branches = parsed.branches.map((b, idx) => {
-          const fallbackPreset = THEME_CATALOG[idx % THEME_CATALOG.length] || THEME_CATALOG[0];
-          const chosenPreset = b?.themeId ? getThemePresetById(b.themeId) : fallbackPreset;
-          return {
-            ...b,
-            pin: String(b?.pin || `${idx + 1}${idx + 1}${idx + 1}${idx + 1}`).trim(),
-            contacto: String(b?.contacto || '').trim(),
-            whatsapp: String(b?.whatsapp || '').trim(),
-            themeId: b?.themeId || chosenPreset.id,
-            accentColor: b?.accentColor || chosenPreset.accentColor
-          };
-        });
+        merged.branches = this.normalizeBranches(parsed.branches);
       }
       return merged;
     } catch {
@@ -265,39 +261,176 @@ class StorageAdapter {
     }
   }
 
+  isConfigDirty() {
+    try {
+      return localStorage.getItem(CONFIG_DIRTY_KEY) === '1';
+    } catch {
+      return false;
+    }
+  }
+
+  markConfigDirty(isDirty = true) {
+    try {
+      if (isDirty) localStorage.setItem(CONFIG_DIRTY_KEY, '1');
+      else localStorage.removeItem(CONFIG_DIRTY_KEY);
+    } catch {
+      // Ignorar si localStorage está bloqueado
+    }
+  }
+
   getConfig() {
     return this.config;
   }
 
-  saveConfig(partialOrFullConfig) {
+  saveConfig(partialOrFullConfig, options = {}) {
+    const { markDirty = true, triggerSync = true } = options;
+    const nowIso = new Date().toISOString();
     const nextConfig = deepMerge(this.config, partialOrFullConfig);
+    nextConfig.whatsappTemplates = deepMerge(
+      DEFAULT_WHATSAPP_TEMPLATES,
+      nextConfig.whatsappTemplates || {}
+    );
     if (partialOrFullConfig && Array.isArray(partialOrFullConfig.branches)) {
-      nextConfig.branches = [...partialOrFullConfig.branches];
+      nextConfig.branches = this.normalizeBranches(partialOrFullConfig.branches);
+    }
+    if (markDirty) {
+      nextConfig.configUpdatedAt = partialOrFullConfig?.configUpdatedAt || nowIso;
     }
     this.config = nextConfig;
     try {
       localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(this.config));
+      if (markDirty) {
+        this.markConfigDirty(true);
+      }
     } catch (err) {
       console.warn('[RedOne Storage] No se pudo guardar configuración en localStorage:', err);
     }
-    return this.config;
-  }
-
-  resetConfigToDefaults() {
-    this.config = deepMerge({}, DEFAULT_CONFIG);
-    try {
-      localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(this.config));
-    } catch {
-      // Ignorar si localStorage está bloqueado
+    if (triggerSync && markDirty) {
+      this.notifySync('config_settings', this.config);
     }
     return this.config;
   }
 
-  /**
-   * Resuelve el color de acento activo según la sesión (Tienda Aliada, Empleado o Rol)
-   * @param {Object|null} session
-   * @returns {{ themeId: string, accentColor: string, themeName: string }}
-   */
+  resetConfigToDefaults(options = {}) {
+    const { preserveCloudSync = true } = options;
+    const prevCloud = preserveCloudSync ? { ...this.config.cloudSync } : { ...DEFAULT_CONFIG.cloudSync };
+    const fresh = deepMerge({}, DEFAULT_CONFIG);
+    fresh.whatsappTemplates = { ...DEFAULT_WHATSAPP_TEMPLATES };
+    fresh.cloudSync = {
+      ...DEFAULT_CONFIG.cloudSync,
+      ...prevCloud,
+      lastSyncAt: prevCloud.lastSyncAt || null
+    };
+    fresh.configUpdatedAt = new Date().toISOString();
+    this.config = fresh;
+    try {
+      localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(this.config));
+      this.markConfigDirty(true);
+    } catch {
+      // Ignorar si localStorage está bloqueado
+    }
+    this.notifySync('config_settings', this.config);
+    return this.config;
+  }
+
+  async applyRemoteConfig(remoteConfig, remoteBranches = null) {
+    if (!remoteConfig && !Array.isArray(remoteBranches)) return this.config;
+
+    const current = this.getConfig();
+    const remoteUpdated = remoteConfig?.configUpdatedAt ? Date.parse(remoteConfig.configUpdatedAt) : 0;
+    const localUpdated = current?.configUpdatedAt ? Date.parse(current.configUpdatedAt) : 0;
+
+    // Si hay cambios locales sin sincronizar más recientes que la nube, no pisarlos
+    if (this.isConfigDirty() && localUpdated > remoteUpdated) {
+      return current;
+    }
+
+    const merged = deepMerge(DEFAULT_CONFIG, remoteConfig || {});
+    merged.whatsappTemplates = deepMerge(
+      DEFAULT_WHATSAPP_TEMPLATES,
+      remoteConfig?.whatsappTemplates || current.whatsappTemplates || {}
+    );
+
+    // Conservar URL/ID de Google Drive local si el remoto viene vacío para no desconectar el dispositivo
+    merged.cloudSync = {
+      ...DEFAULT_CONFIG.cloudSync,
+      ...(remoteConfig?.cloudSync || {}),
+      enabled:
+        typeof remoteConfig?.cloudSync?.enabled === 'boolean'
+          ? remoteConfig.cloudSync.enabled
+          : Boolean(current.cloudSync?.appsScriptUrl || remoteConfig?.cloudSync?.appsScriptUrl),
+      appsScriptUrl:
+        String(remoteConfig?.cloudSync?.appsScriptUrl || current.cloudSync?.appsScriptUrl || '').trim(),
+      googleDriveFolderId:
+        String(
+          remoteConfig?.cloudSync?.googleDriveFolderId || current.cloudSync?.googleDriveFolderId || ''
+        ).trim(),
+      lastSyncAt: new Date().toISOString()
+    };
+
+    if (Array.isArray(remoteBranches)) {
+      merged.branches = this.normalizeBranches(remoteBranches);
+    } else if (Array.isArray(remoteConfig?.branches)) {
+      merged.branches = this.normalizeBranches(remoteConfig.branches);
+    }
+
+    merged.configUpdatedAt = remoteConfig?.configUpdatedAt || current.configUpdatedAt || new Date().toISOString();
+    this.config = merged;
+
+    try {
+      localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(this.config));
+      this.markConfigDirty(false);
+    } catch {
+      // Ignorar si localStorage está bloqueado
+    }
+
+    return this.config;
+  }
+
+  async applyRemoteCollection(storeName, items) {
+    if (!ALL_STORE_NAMES.includes(storeName) || !Array.isArray(items)) return [];
+
+    if (!this.db && !this.useLocalFallback) {
+      await this.init();
+    }
+
+    const cleaned = items
+      .filter((item) => item && item.id)
+      .map((item) => ({
+        ...item,
+        syncStatus: 'synced'
+      }));
+
+    this.writeFallbackStore(storeName, cleaned);
+
+    if (!this.useLocalFallback && this.db) {
+      await new Promise((resolve) => {
+        try {
+          const tx = this.db.transaction(storeName, 'readwrite');
+          const store = tx.objectStore(storeName);
+          const clearReq = store.clear();
+          clearReq.onsuccess = () => {
+            cleaned.forEach((rec) => {
+              try {
+                store.put(rec);
+              } catch {}
+            });
+            resolve();
+          };
+          clearReq.onerror = () => resolve();
+        } catch {
+          resolve();
+        }
+      });
+    }
+
+    if (storeName === STORES.BRANCHES) {
+      this.saveConfig({ branches: cleaned }, { markDirty: false, triggerSync: false });
+    }
+
+    return cleaned;
+  }
+
   resolveThemeForSession(session) {
     const cfg = this.getConfig();
     const globalAccent = cfg.theme?.accentColor || '#EF4444';
@@ -314,7 +447,6 @@ class StorageAdapter {
 
     const role = String(session.role || '').toUpperCase();
 
-    // 1. Sesión de Tienda Aliada
     if (role === 'TIENDA_ALIADA') {
       const branches = Array.isArray(cfg.branches) ? cfg.branches : [];
       const matchedBranch = branches.find(
@@ -341,7 +473,6 @@ class StorageAdapter {
       };
     }
 
-    // 2. Sesión de Empleado individual (si tiene tema personalizado asignado)
     const empThemes = cfg.theme?.employeeThemes || {};
     if (session.userId && empThemes[session.userId]) {
       const empSetting = empThemes[session.userId];
@@ -363,7 +494,6 @@ class StorageAdapter {
       }
     }
 
-    // 3. Sesión por Rol (ADMIN, TECNICO, MOSTRADOR)
     const roleThemes = cfg.theme?.roleThemes || {};
     if (roleThemes[role]) {
       const roleSetting = roleThemes[role];
@@ -430,15 +560,19 @@ class StorageAdapter {
   async ensureDefaultAdminSeed() {
     const existingEmployees = await this.getAll(STORES.EMPLOYEES);
     if (existingEmployees.length === 0) {
-      await this.saveItem(STORES.EMPLOYEES, {
-        id: 'emp_admin_principal',
-        nombre: 'Administrador RedOne',
-        username: 'admin',
-        role: 'ADMIN',
-        pin: '1234',
-        activo: true,
-        notas: 'Cuenta principal del taller'
-      });
+      await this.saveItem(
+        STORES.EMPLOYEES,
+        {
+          id: 'emp_admin_principal',
+          nombre: 'Administrador RedOne',
+          username: 'admin',
+          role: 'ADMIN',
+          pin: '1234',
+          activo: true,
+          notas: 'Cuenta principal del taller'
+        },
+        { triggerSync: false }
+      );
     }
   }
 
@@ -471,6 +605,19 @@ class StorageAdapter {
     }
   }
 
+  upsertInFallbackStore(storeName, record) {
+    const current = this.readFallbackStore(storeName);
+    const idx = current.findIndex((r) => r.id === record.id);
+    if (idx >= 0) current[idx] = record;
+    else current.push(record);
+    this.writeFallbackStore(storeName, current);
+  }
+
+  removeFromFallbackStore(storeName, id) {
+    const current = this.readFallbackStore(storeName).filter((r) => r.id !== id);
+    this.writeFallbackStore(storeName, current);
+  }
+
   async getAll(storeName) {
     if (!this.db && !this.useLocalFallback) {
       await this.init();
@@ -499,7 +646,8 @@ class StorageAdapter {
     return all.find((item) => item.id === id) || null;
   }
 
-  async saveItem(storeName, item) {
+  async saveItem(storeName, item, options = {}) {
+    const { triggerSync = true } = options;
     if (!this.db && !this.useLocalFallback) {
       await this.init();
     }
@@ -510,60 +658,63 @@ class StorageAdapter {
       id: item?.id || generateRecordId(storeName.slice(0, 3)),
       createdAt: item?.createdAt || now,
       updatedAt: now,
-      syncStatus: 'pending'
+      syncStatus: item?.syncStatus || 'pending'
     };
 
-    if (this.useLocalFallback || !this.db) {
-      const current = this.readFallbackStore(storeName);
-      const idx = current.findIndex((r) => r.id === record.id);
-      if (idx >= 0) current[idx] = record;
-      else current.push(record);
-      this.writeFallbackStore(storeName, current);
-      return record;
+    this.upsertInFallbackStore(storeName, record);
+
+    if (!this.useLocalFallback && this.db) {
+      await new Promise((resolve, reject) => {
+        try {
+          const tx = this.db.transaction(storeName, 'readwrite');
+          const store = tx.objectStore(storeName);
+          const req = store.put(record);
+          req.onsuccess = () => resolve(record);
+          req.onerror = () => reject(req.error || new Error('No se pudo guardar el registro'));
+        } catch (err) {
+          reject(err);
+        }
+      });
     }
 
-    return new Promise((resolve, reject) => {
-      try {
-        const tx = this.db.transaction(storeName, 'readwrite');
-        const store = tx.objectStore(storeName);
-        const req = store.put(record);
-        req.onsuccess = () => resolve(record);
-        req.onerror = () => reject(req.error || new Error('No se pudo guardar el registro'));
-      } catch (err) {
-        reject(err);
-      }
-    });
+    if (triggerSync) {
+      this.notifySync(storeName, record, null);
+    }
+
+    return record;
   }
 
-  async deleteItem(storeName, id) {
+  async deleteItem(storeName, id, options = {}) {
+    const { triggerSync = true } = options;
     if (!id) return false;
     if (!this.db && !this.useLocalFallback) {
       await this.init();
     }
 
-    if (this.useLocalFallback || !this.db) {
-      const current = this.readFallbackStore(storeName).filter((r) => r.id !== id);
-      this.writeFallbackStore(storeName, current);
-      return true;
+    this.removeFromFallbackStore(storeName, id);
+
+    let ok = true;
+    if (!this.useLocalFallback && this.db) {
+      ok = await new Promise((resolve) => {
+        try {
+          const tx = this.db.transaction(storeName, 'readwrite');
+          const store = tx.objectStore(storeName);
+          const req = store.delete(id);
+          req.onsuccess = () => resolve(true);
+          req.onerror = () => resolve(false);
+        } catch {
+          resolve(false);
+        }
+      });
     }
 
-    return new Promise((resolve) => {
-      try {
-        const tx = this.db.transaction(storeName, 'readwrite');
-        const store = tx.objectStore(storeName);
-        const req = store.delete(id);
-        req.onsuccess = () => resolve(true);
-        req.onerror = () => resolve(false);
-      } catch {
-        resolve(false);
-      }
-    });
+    if (ok && triggerSync) {
+      this.notifySync(storeName, null, id);
+    }
+
+    return ok;
   }
 
-  /**
-   * Exporta toda la base local en formato estructurado listo para respaldo
-   * o envío por lotes hacia Google Sheets / Google Drive.
-   */
   async exportFullSnapshot() {
     const snapshot = {
       app: 'RedOne',
@@ -588,6 +739,7 @@ export default {
   STORES,
   THEME_CATALOG,
   DEFAULT_CONFIG,
+  DEFAULT_WHATSAPP_TEMPLATES,
   getThemePresetById,
   storageAdapter
 };

@@ -17,6 +17,7 @@ const DB_NAME = 'RedOneDB';
 const DB_VERSION = 2;
 const CONFIG_STORAGE_KEY = 'redone_config_v5';
 const CONFIG_DIRTY_KEY = 'redone_config_dirty_v5';
+const SURFACE_STORAGE_KEY = 'redone_surface_theme';
 const FALLBACK_PREFIX = 'redone_store_v5_';
 
 export const STORES = {
@@ -81,6 +82,7 @@ export const THEME_CATALOG = [
   }
 ];
 
+const VALID_SURFACES = new Set(['light', 'dark', 'slate', 'warm']);
 const ALL_STORE_NAMES = Object.values(STORES);
 
 export const DEFAULT_WHATSAPP_TEMPLATES = {
@@ -107,6 +109,7 @@ export const DEFAULT_WHATSAPP_TEMPLATES = {
 };
 
 export const DEFAULT_CONFIG = {
+  surfaceTheme: 'dark',
   workshop: {
     nombre: 'RedOne',
     slogan: '',
@@ -117,6 +120,7 @@ export const DEFAULT_CONFIG = {
     clausulaExclusionAccesorios: ''
   },
   theme: {
+    surface: 'dark',
     accentColor: '#EF4444',
     themeId: 'redone_crimson',
     roleThemes: {
@@ -170,6 +174,31 @@ export const DEFAULT_CONFIG = {
 
 export function getThemePresetById(themeId) {
   return THEME_CATALOG.find((t) => t.id === themeId) || THEME_CATALOG[0];
+}
+
+function normalizeSurface(val, fallback = 'dark') {
+  const clean = String(val || '').trim().toLowerCase();
+  if (VALID_SURFACES.has(clean)) return clean;
+  return VALID_SURFACES.has(fallback) ? fallback : 'dark';
+}
+
+function readLocalSurfacePreference() {
+  try {
+    const val = localStorage.getItem(SURFACE_STORAGE_KEY);
+    return val && VALID_SURFACES.has(val) ? val : '';
+  } catch {
+    return '';
+  }
+}
+
+function writeLocalSurfacePreference(surfaceId) {
+  const clean = normalizeSurface(surfaceId, 'dark');
+  try {
+    localStorage.setItem(SURFACE_STORAGE_KEY, clean);
+  } catch {
+    // Ignorar si localStorage está restringido
+  }
+  return clean;
 }
 
 function deepMerge(target, source) {
@@ -245,9 +274,22 @@ class StorageAdapter {
   loadConfigFromLocal() {
     try {
       const raw = localStorage.getItem(CONFIG_STORAGE_KEY);
-      if (!raw) return deepMerge({}, DEFAULT_CONFIG);
+      const localSurface = readLocalSurfacePreference();
+      if (!raw) {
+        const fresh = deepMerge({}, DEFAULT_CONFIG);
+        const surf = localSurface || 'dark';
+        fresh.surfaceTheme = surf;
+        fresh.theme.surface = surf;
+        return fresh;
+      }
       const parsed = JSON.parse(raw);
       const merged = deepMerge(DEFAULT_CONFIG, parsed);
+      const resolvedSurface = normalizeSurface(
+        localSurface || parsed?.surfaceTheme || parsed?.theme?.surface,
+        'dark'
+      );
+      merged.surfaceTheme = resolvedSurface;
+      merged.theme.surface = resolvedSurface;
       merged.whatsappTemplates = deepMerge(
         DEFAULT_WHATSAPP_TEMPLATES,
         parsed?.whatsappTemplates || {}
@@ -290,6 +332,23 @@ class StorageAdapter {
       DEFAULT_WHATSAPP_TEMPLATES,
       nextConfig.whatsappTemplates || {}
     );
+
+    const explicitSurface =
+      partialOrFullConfig?.surfaceTheme ??
+      partialOrFullConfig?.theme?.surface ??
+      readLocalSurfacePreference() ??
+      nextConfig.surfaceTheme ??
+      nextConfig.theme?.surface ??
+      'dark';
+
+    const cleanSurface = normalizeSurface(explicitSurface, 'dark');
+    nextConfig.surfaceTheme = cleanSurface;
+    nextConfig.theme = {
+      ...(nextConfig.theme || {}),
+      surface: cleanSurface
+    };
+    writeLocalSurfacePreference(cleanSurface);
+
     if (partialOrFullConfig && Array.isArray(partialOrFullConfig.branches)) {
       nextConfig.branches = this.normalizeBranches(partialOrFullConfig.branches);
     }
@@ -315,6 +374,9 @@ class StorageAdapter {
     const { preserveCloudSync = true } = options;
     const prevCloud = preserveCloudSync ? { ...this.config.cloudSync } : { ...DEFAULT_CONFIG.cloudSync };
     const fresh = deepMerge({}, DEFAULT_CONFIG);
+    fresh.surfaceTheme = 'dark';
+    fresh.theme.surface = 'dark';
+    writeLocalSurfacePreference('dark');
     fresh.whatsappTemplates = { ...DEFAULT_WHATSAPP_TEMPLATES };
     fresh.cloudSync = {
       ...DEFAULT_CONFIG.cloudSync,
@@ -350,6 +412,21 @@ class StorageAdapter {
       DEFAULT_WHATSAPP_TEMPLATES,
       remoteConfig?.whatsappTemplates || current.whatsappTemplates || {}
     );
+
+    const resolvedSurface = normalizeSurface(
+      remoteConfig?.surfaceTheme ||
+        remoteConfig?.theme?.surface ||
+        readLocalSurfacePreference() ||
+        current.surfaceTheme ||
+        current.theme?.surface,
+      'dark'
+    );
+    merged.surfaceTheme = resolvedSurface;
+    merged.theme = {
+      ...(merged.theme || {}),
+      surface: resolvedSurface
+    };
+    writeLocalSurfacePreference(resolvedSurface);
 
     // Conservar URL/ID de Google Drive local si el remoto viene vacío para no desconectar el dispositivo
     merged.cloudSync = {
@@ -435,13 +512,18 @@ class StorageAdapter {
     const cfg = this.getConfig();
     const globalAccent = cfg.theme?.accentColor || '#EF4444';
     const globalThemeId = cfg.theme?.themeId || 'redone_crimson';
+    const surfaceTheme = normalizeSurface(
+      readLocalSurfacePreference() || cfg.surfaceTheme || cfg.theme?.surface,
+      'dark'
+    );
 
     if (!session || !session.role) {
       const preset = getThemePresetById(globalThemeId);
       return {
         themeId: preset.id,
         accentColor: globalAccent,
-        themeName: preset.nombre
+        themeName: preset.nombre,
+        surfaceTheme
       };
     }
 
@@ -461,7 +543,8 @@ class StorageAdapter {
         return {
           themeId: preset.id,
           accentColor: matchedBranch.accentColor || preset.accentColor,
-          themeName: preset.nombre
+          themeName: preset.nombre,
+          surfaceTheme
         };
       }
 
@@ -469,7 +552,8 @@ class StorageAdapter {
       return {
         themeId: defaultAlly.id,
         accentColor: defaultAlly.accentColor,
-        themeName: defaultAlly.nombre
+        themeName: defaultAlly.nombre,
+        surfaceTheme
       };
     }
 
@@ -481,7 +565,8 @@ class StorageAdapter {
         return {
           themeId: preset.id,
           accentColor: preset.accentColor,
-          themeName: preset.nombre
+          themeName: preset.nombre,
+          surfaceTheme
         };
       }
       if (empSetting && typeof empSetting === 'object' && empSetting.accentColor) {
@@ -489,7 +574,8 @@ class StorageAdapter {
         return {
           themeId: preset.id,
           accentColor: empSetting.accentColor,
-          themeName: preset.nombre
+          themeName: preset.nombre,
+          surfaceTheme
         };
       }
     }
@@ -502,7 +588,8 @@ class StorageAdapter {
         return {
           themeId: preset.id,
           accentColor: role === 'ADMIN' && globalAccent ? globalAccent : preset.accentColor,
-          themeName: preset.nombre
+          themeName: preset.nombre,
+          surfaceTheme
         };
       }
       if (roleSetting && typeof roleSetting === 'object' && roleSetting.accentColor) {
@@ -510,7 +597,8 @@ class StorageAdapter {
         return {
           themeId: preset.id,
           accentColor: roleSetting.accentColor,
-          themeName: preset.nombre
+          themeName: preset.nombre,
+          surfaceTheme
         };
       }
     }
@@ -519,7 +607,8 @@ class StorageAdapter {
     return {
       themeId: fallbackPreset.id,
       accentColor: globalAccent,
-      themeName: fallbackPreset.nombre
+      themeName: fallbackPreset.nombre,
+      surfaceTheme
     };
   }
 

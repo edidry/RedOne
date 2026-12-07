@@ -14,6 +14,7 @@
 import { storageAdapter, STORES } from '../../services/storageAdapter.js';
 import { generateNextFolio } from '../../services/orderService.js';
 import { openThermalTicketModal } from '../../services/ticketService.js';
+import { cloudSyncService } from '../../services/cloudSyncService.js';
 
 function limpiarTextoEquipo(valor) {
   const texto = String(valor || '').trim();
@@ -29,6 +30,16 @@ function limpiarTextoEquipo(valor) {
   return texto;
 }
 
+function dedupeIds(list = []) {
+  return Array.from(
+    new Set(
+      (Array.isArray(list) ? list : [])
+        .map((id) => String(id || '').trim())
+        .filter(Boolean)
+    )
+  );
+}
+
 function mapExtrasToRecepcion(rawExtras = []) {
   return rawExtras.map((ex, idx) => ({
     id: ex.id || `ext_cot_${Date.now()}_${idx}`,
@@ -41,11 +52,19 @@ function mapExtrasToRecepcion(rawExtras = []) {
 
 export async function guardarPresupuestoEnHistorial(state, session) {
   const folio = await generateNextFolio(STORES.QUOTES, 'COT');
-  const saved = await storageAdapter.saveItem(STORES.QUOTES, {
+  let saved = await storageAdapter.saveItem(STORES.QUOTES, {
     ...state,
     folio,
     creadoPor: session?.name || 'Staff RedOne'
   });
+
+  if (cloudSyncService?.isEnabled?.()) {
+    try {
+      const syncRes = await cloudSyncService.saveAndSyncItem(STORES.QUOTES, saved);
+      saved = syncRes?.record || saved;
+    } catch (_) {}
+  }
+
   return saved;
 }
 
@@ -111,9 +130,7 @@ export function enviarCotizacionARecepcion(q, mode) {
     .map((e) => String(e?.inventoryId || '').trim())
     .filter(Boolean);
 
-  const mainIds = Array.isArray(q.inventoryPartIds)
-    ? q.inventoryPartIds.map((id) => String(id || '').trim()).filter(Boolean)
-    : [];
+  const mainIds = dedupeIds(q.inventoryPartIds);
 
   let inventoryPartIds = [];
   let extrasRecepcion = [];
@@ -160,7 +177,7 @@ export function enviarCotizacionARecepcion(q, mode) {
     costoRefaccion = Number(q.costoGeneralServicio) || Number(q.costoServicioPrincipal) || 0;
     manoObra = Math.max(0, Number(q.manoObraGeneral ?? q.manoObraServicioPrincipal ?? q.manoObra) || 0);
     precioTotal = Number(q.totalGeneralServicio) || Number(q.totalServicioPrincipal) || 0;
-    inventoryPartIds = [...mainIds, ...extraInventoryIds];
+    inventoryPartIds = dedupeIds([...mainIds, ...extraInventoryIds]);
   }
 
   if (precioTotal <= 0) {
@@ -172,6 +189,8 @@ export function enviarCotizacionARecepcion(q, mode) {
   const modeloLimpio = limpiarTextoEquipo(q.modelo) || (!marcaLimpia ? limpiarTextoEquipo(q.equipo) : '');
 
   const draftPayload = {
+    ...(q.tipoCliente ? { tipoCliente: q.tipoCliente } : {}),
+    ...(q.sucursalAliada ? { sucursalAliada: q.sucursalAliada } : {}),
     clienteNombre: q.clienteNombre && q.clienteNombre !== 'Cliente' ? q.clienteNombre : '',
     clienteTelefono: q.clienteTelefono || '',
     marca: marcaLimpia,

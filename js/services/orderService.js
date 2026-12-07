@@ -12,11 +12,11 @@
  *   devolución y ajuste exacto de existencias.
  * - Registra anticipos, abonos y liquidaciones (individuales o por lote B2B)
  *   en Corte de Caja (STORES.CASH_MOVEMENTS).
- * - Para Tiendas Aliadas B2B: Total a Cobrar = Insumos/Piezas + Mano de Obra
- *   (deuda positiva a favor de RedOne: piezas reembolsables + ganancia MO).
+ * - Sincroniza cambios con Google Sheets vía cloudSyncService cuando está activo.
  */
 
 import { storageAdapter, STORES } from './storageAdapter.js';
+import { cloudSyncService } from './cloudSyncService.js';
 
 export const ORDER_STATUSES = [
   'POR_ENVIAR_TALLER',
@@ -40,11 +40,6 @@ export const STATUS_LABELS = {
   CANCELADO: 'Cancelado'
 };
 
-/**
- * Formatea cualquier cantidad numérica a Pesos Mexicanos ($0.00 MXN)
- * @param {number|string} amount
- * @returns {string}
- */
 export function formatMXN(amount) {
   const num = Number(amount);
   const safeNum = Number.isFinite(num) ? num : 0;
@@ -58,11 +53,6 @@ export function formatMXN(amount) {
   );
 }
 
-/**
- * Normaliza un número telefónico de México para enlaces wa.me
- * @param {string} rawPhone
- * @returns {string}
- */
 export function sanitizeMexicanPhone(rawPhone) {
   const digits = String(rawPhone || '').replace(/\D+/g, '');
   if (!digits) return '';
@@ -72,12 +62,6 @@ export function sanitizeMexicanPhone(rawPhone) {
   return digits;
 }
 
-/**
- * Construye una URL de WhatsApp con mensaje prellenado
- * @param {string} phone
- * @param {string} message
- * @returns {string}
- */
 export function buildWhatsAppUrl(phone, message) {
   const cleanPhone = sanitizeMexicanPhone(phone);
   const encodedText = encodeURIComponent(String(message || ''));
@@ -87,24 +71,12 @@ export function buildWhatsAppUrl(phone, message) {
   return `https://wa.me/${cleanPhone}?text=${encodedText}`;
 }
 
-/**
- * Interpola variables {clave} dentro de una plantilla de WhatsApp
- * @param {string} template
- * @param {Object} variables
- * @returns {string}
- */
 export function interpolateTemplate(template, variables = {}) {
   return String(template || '').replace(/\{([a-zA-Z0-9_]+)\}/g, (_, key) => {
     return variables[key] !== undefined && variables[key] !== null ? String(variables[key]) : '';
   });
 }
 
-/**
- * Genera el siguiente folio consecutivo para un almacén dado
- * @param {string} storeName
- * @param {string} prefix
- * @returns {Promise<string>}
- */
 export async function generateNextFolio(storeName, prefix = 'ORD') {
   const items = await storageAdapter.getAll(storeName);
   let maxNumber = 0;
@@ -122,12 +94,6 @@ export async function generateNextFolio(storeName, prefix = 'ORD') {
   return `${prefix}-${nextNum}`;
 }
 
-/**
- * Evalúa los accesorios entregados y devuelve el listado explícito de accesorios
- * que NO se recibieron (para prevención de reclamos en mostrador y ticket).
- * @param {Object} accessories
- * @returns {{ recibidos: string[], noRecibidos: string[], textoExclusion: string }}
- */
 export function evaluateAccessoriesChecklist(accessories = {}) {
   const catalog = [
     { key: 'sim', label: 'Tarjeta SIM' },
@@ -155,11 +121,19 @@ export function evaluateAccessoriesChecklist(accessories = {}) {
   return { recibidos, noRecibidos, textoExclusion };
 }
 
-/**
- * Registra un movimiento financiero en Corte de Caja
- * @param {Object} movement
- * @returns {Promise<Object|null>}
- */
+async function persistOrderAndSync(orderRecord) {
+  const saved = await storageAdapter.saveItem(STORES.ORDERS, orderRecord, { triggerSync: false });
+  try {
+    if (cloudSyncService?.isEnabled?.()) {
+      const res = await cloudSyncService.saveAndSyncItem(STORES.ORDERS, saved);
+      return res?.record || saved;
+    }
+  } catch (_err) {
+    // Queda guardado localmente y marcado como pendiente para sincronizar luego
+  }
+  return saved;
+}
+
 export async function recordCashMovement({
   tipo = 'INGRESO',
   categoria = 'TALLER',
@@ -172,16 +146,28 @@ export async function recordCashMovement({
   const cleanAmount = Math.max(0, Number(monto) || 0);
   if (cleanAmount <= 0) return null;
 
-  return storageAdapter.saveItem(STORES.CASH_MOVEMENTS, {
-    tipo,
-    categoria,
-    concepto,
-    monto: cleanAmount,
-    metodoPago,
-    folioReferencia,
-    usuario,
-    fecha: new Date().toISOString()
-  });
+  const saved = await storageAdapter.saveItem(
+    STORES.CASH_MOVEMENTS,
+    {
+      tipo,
+      categoria,
+      concepto,
+      monto: cleanAmount,
+      metodoPago,
+      folioReferencia,
+      usuario,
+      fecha: new Date().toISOString()
+    },
+    { triggerSync: false }
+  );
+
+  try {
+    if (cloudSyncService?.isEnabled?.()) {
+      await cloudSyncService.saveAndSyncItem(STORES.CASH_MOVEMENTS, saved);
+    }
+  } catch (_err) {}
+
+  return saved;
 }
 
 function normalizeInventoryPartIds(rawIds = []) {
@@ -200,13 +186,6 @@ function normalizeExtrasRecepcion(rawExtras = []) {
   }));
 }
 
-/**
- * Normaliza la lista de insumos/piezas de una orden y calcula su costo total
- * Conservando vínculos a inventario (inventoryId / inventoryTag) cuando existan.
- * @param {Array} rawInsumos
- * @param {number} fallbackCost
- * @returns {{ insumos: Array<Object>, costoRefaccionTotal: number }}
- */
 export function normalizeOrderSupplies(rawInsumos = [], fallbackCost = 0) {
   const cleaned = Array.isArray(rawInsumos)
     ? rawInsumos
@@ -239,24 +218,62 @@ export function normalizeOrderSupplies(rawInsumos = [], fallbackCost = 0) {
   };
 }
 
-/**
- * Determina si una orden pertenece a una Tienda Aliada B2B
- * @param {Object} order
- * @returns {boolean}
- */
 export function isOrderFromAllyStore(order) {
   if (!order) return false;
   const canal = String(order.origen || order.tipoCliente || '').trim().toUpperCase();
   if (canal === 'TIENDA_ALIADA' || canal === 'SUCURSAL' || canal === 'B2B') return true;
-  return Boolean(String(order.sucursalAliada || '').trim());
+  return Boolean(
+    String(
+      order.sucursalAliada || order.branchName || order.sucursal || order.nombreSucursal || ''
+    ).trim()
+  );
 }
 
-/**
- * Crea y guarda una nueva orden de servicio en taller
- * @param {Object} payload
- * @param {Object} session
- * @returns {Promise<Object>}
- */
+function resolveAllyMetadata(payload = {}, fallbackOrder = {}, session = {}) {
+  const rawBranchName =
+    payload.sucursalAliada ??
+    payload.branchName ??
+    payload.sucursal ??
+    payload.nombreSucursal ??
+    fallbackOrder.sucursalAliada ??
+    fallbackOrder.branchName ??
+    (String(session?.role || '').toUpperCase() === 'TIENDA_ALIADA'
+      ? session?.branchName || session?.name || ''
+      : '');
+
+  const rawBranchId =
+    payload.branchId ??
+    payload.allyBranchId ??
+    fallbackOrder.branchId ??
+    fallbackOrder.allyBranchId ??
+    (String(session?.role || '').toUpperCase() === 'TIENDA_ALIADA'
+      ? session?.branchId || session?.userId || ''
+      : '');
+
+  const sucursalAliada = String(rawBranchName || '').trim();
+  const branchId = String(rawBranchId || '').trim();
+
+  const rawCanal = String(
+    payload.tipoCliente || payload.origen || fallbackOrder.tipoCliente || fallbackOrder.origen || ''
+  )
+    .trim()
+    .toUpperCase();
+
+  const isAlly =
+    rawCanal === 'TIENDA_ALIADA' ||
+    rawCanal === 'SUCURSAL' ||
+    rawCanal === 'B2B' ||
+    String(session?.role || '').toUpperCase() === 'TIENDA_ALIADA' ||
+    Boolean(sucursalAliada || branchId);
+
+  return {
+    tipoCliente: isAlly ? 'TIENDA_ALIADA' : rawCanal || 'PUBLICO',
+    origen: isAlly ? 'TIENDA_ALIADA' : rawCanal || 'PUBLICO',
+    sucursalAliada,
+    branchId
+  };
+}
+
 export async function createServiceOrder(payload, session) {
   const cfg = storageAdapter.getConfig();
   const folio = await generateNextFolio(STORES.ORDERS, 'ORD');
@@ -281,12 +298,19 @@ export async function createServiceOrder(payload, session) {
 
   const accInfo = evaluateAccessoriesChecklist(payload.accesorios);
   const fotoEquipo = String(payload.fotoEquipo || '').trim();
+  const allyMeta = resolveAllyMetadata(payload, {}, session);
+  const initialState = ORDER_STATUSES.includes(payload.estado) ? payload.estado : 'RECIBIDO';
+  const initialEtapaAliado =
+    initialState === 'POR_ENVIAR_TALLER' ? 'POR_ENVIAR' : 'EN_TALLER';
 
   const orderRecord = {
     folio,
-    estado: 'RECIBIDO',
-    tipoCliente: payload.tipoCliente || 'PUBLICO',
-    sucursalAliada: payload.sucursalAliada || '',
+    estado: initialState,
+    etapaAliado: initialEtapaAliado,
+    tipoCliente: allyMeta.tipoCliente,
+    origen: allyMeta.origen,
+    sucursalAliada: allyMeta.sucursalAliada,
+    branchId: allyMeta.branchId,
     clienteNombre: String(payload.clienteNombre || 'Cliente Mostrador').trim(),
     clienteTelefono: String(payload.clienteTelefono || '').trim(),
     marca: String(payload.marca || '').trim(),
@@ -308,11 +332,13 @@ export async function createServiceOrder(payload, session) {
       funda: Boolean(payload.accesorios?.funda),
       cargador: Boolean(payload.accesorios?.cargador)
     },
-    accesoriosRecibidosTexto: accInfo.recibidos.length > 0 ? accInfo.recibidos.join(', ') : 'Ninguno (Solo equipo)',
+    accesoriosRecibidosTexto:
+      accInfo.recibidos.length > 0 ? accInfo.recibidos.join(', ') : 'Ninguno (Solo equipo)',
     accesoriosExclusionTexto: accInfo.textoExclusion,
     tiempoEntrega: payload.tiempoEntrega || cfg.catalogs?.deliveryTimes?.[0] || 'Mismo día',
     garantiaDias: Number(payload.garantiaDias ?? cfg.workshop?.garantiaDias ?? 30),
-    garantiaTexto: payload.garantiaTexto || `${cfg.workshop?.garantiaDias || 30} días contra defectos de fábrica`,
+    garantiaTexto:
+      payload.garantiaTexto || `${cfg.workshop?.garantiaDias || 30} días contra defectos de fábrica`,
     inventoryPartIds,
     extrasRecepcion,
     insumos,
@@ -327,7 +353,7 @@ export async function createServiceOrder(payload, session) {
     recibidoPor: session?.name || session?.username || 'Staff RedOne',
     historialEstados: [
       {
-        estado: 'RECIBIDO',
+        estado: initialState,
         fecha: new Date().toISOString(),
         usuario: session?.name || 'Staff RedOne',
         nota: 'Ingreso inicial al taller'
@@ -335,7 +361,7 @@ export async function createServiceOrder(payload, session) {
     ]
   };
 
-  const savedOrder = await storageAdapter.saveItem(STORES.ORDERS, orderRecord);
+  const savedOrder = await persistOrderAndSync(orderRecord);
 
   if (anticipo > 0) {
     await recordCashMovement({
@@ -352,13 +378,6 @@ export async function createServiceOrder(payload, session) {
   return savedOrder;
 }
 
-/**
- * Actualiza los datos generales, recepción, seguridad o importes de una orden existente.
- * @param {string} orderId
- * @param {Object} payload
- * @param {Object} session
- * @returns {Promise<Object>}
- */
 export async function updateOrderFull(orderId, payload = {}, session) {
   const order = await storageAdapter.getById(STORES.ORDERS, orderId);
   if (!order) throw new Error('Orden no encontrada');
@@ -423,6 +442,7 @@ export async function updateOrderFull(orderId, payload = {}, session) {
       ? String(payload.fotoEquipo || '').trim()
       : String(order.fotoEquipo || '').trim();
   const photoChanged = nextPhoto !== String(order.fotoEquipo || '').trim();
+  const allyMeta = resolveAllyMetadata(payload, order, session);
 
   const history = Array.isArray(order.historialEstados) ? [...order.historialEstados] : [];
   history.push({
@@ -432,11 +452,12 @@ export async function updateOrderFull(orderId, payload = {}, session) {
     nota: 'Orden editada desde recepción / control'
   });
 
-  return storageAdapter.saveItem(STORES.ORDERS, {
+  return persistOrderAndSync({
     ...order,
-    tipoCliente: payload.tipoCliente || order.tipoCliente || 'PUBLICO',
-    sucursalAliada:
-      payload.sucursalAliada !== undefined ? payload.sucursalAliada : order.sucursalAliada || '',
+    tipoCliente: allyMeta.tipoCliente,
+    origen: allyMeta.origen,
+    sucursalAliada: allyMeta.sucursalAliada,
+    branchId: allyMeta.branchId,
     clienteNombre:
       payload.clienteNombre !== undefined
         ? String(payload.clienteNombre || 'Cliente Mostrador').trim()
@@ -497,36 +518,27 @@ export async function updateOrderFull(orderId, payload = {}, session) {
   });
 }
 
-/**
- * Elimina una orden guardada del almacén de órdenes.
- * @param {string} orderId
- * @returns {Promise<boolean>}
- */
 export async function deleteServiceOrder(orderId) {
   if (!orderId) throw new Error('ID de orden inválido');
   if (typeof storageAdapter.deleteItem === 'function') {
-    await storageAdapter.deleteItem(STORES.ORDERS, orderId);
-    return true;
-  }
-  if (typeof storageAdapter.removeItem === 'function') {
+    await storageAdapter.deleteItem(STORES.ORDERS, orderId, { triggerSync: false });
+  } else if (typeof storageAdapter.removeItem === 'function') {
     await storageAdapter.removeItem(STORES.ORDERS, orderId);
-    return true;
+  } else {
+    const all = await storageAdapter.getAll(STORES.ORDERS);
+    const filtered = all.filter((item) => item.id !== orderId);
+    await storageAdapter.applyRemoteCollection(STORES.ORDERS, filtered);
   }
-  const all = await storageAdapter.getAll(STORES.ORDERS);
-  const filtered = all.filter((item) => item.id !== orderId);
-  await storageAdapter.saveAll(STORES.ORDERS, filtered);
+
+  try {
+    if (cloudSyncService?.isEnabled?.()) {
+      await cloudSyncService.deleteAndSyncItem(STORES.ORDERS, orderId);
+    }
+  } catch (_err) {}
+
   return true;
 }
 
-/**
- * Actualiza los insumos/piezas, costos, mano de obra y precio total de una orden.
- * Si el precio total viene vacío, calcula automáticamente:
- * Total a Cobrar = Costo de Insumos/Piezas + Mano de Obra (deuda positiva B2B).
- * @param {string} orderId
- * @param {Object} updates
- * @param {Object} session
- * @returns {Promise<Object>}
- */
 export async function updateOrderDetailsAndCosts(orderId, updates = {}, session) {
   const order = await storageAdapter.getById(STORES.ORDERS, orderId);
   if (!order) throw new Error('Orden no encontrada');
@@ -584,10 +596,11 @@ export async function updateOrderDetailsAndCosts(orderId, updates = {}, session)
       `Costos actualizados · Piezas: ${formatMXN(costoRefaccionTotal)} + MO: ${formatMXN(manoObra)} = Total: ${formatMXN(precioTotal)}`
   });
 
-  const updatedOrder = await storageAdapter.saveItem(STORES.ORDERS, {
+  return persistOrderAndSync({
     ...order,
     estado: nextState,
     etapaAliado: nextEtapaAliado,
+    fechaEntrega: nextState === 'ENTREGADO' ? order.fechaEntrega || new Date().toISOString() : order.fechaEntrega || null,
     servicioSolicitado:
       updates.servicioSolicitado !== undefined
         ? String(updates.servicioSolicitado || '').trim() || order.servicioSolicitado
@@ -616,18 +629,8 @@ export async function updateOrderDetailsAndCosts(orderId, updates = {}, session)
     saldoPendiente,
     historialEstados: history
   });
-
-  return updatedOrder;
 }
 
-/**
- * Marca una o varias órdenes de Tienda Aliada como PAGADAS (individual o por lote)
- * y registra el ingreso correspondiente en Corte de Caja.
- * @param {string[]} orderIds
- * @param {string} metodoPago
- * @param {Object} session
- * @returns {Promise<{ updatedOrders: Object[], totalCobrado: number }>}
- */
 export async function markAllyOrdersAsPaid(orderIds = [], metodoPago = 'EFECTIVO', session) {
   const ids = Array.isArray(orderIds) ? orderIds.filter(Boolean) : [];
   if (ids.length === 0) return { updatedOrders: [], totalCobrado: 0 };
@@ -657,7 +660,7 @@ export async function markAllyOrdersAsPaid(orderIds = [], metodoPago = 'EFECTIVO
       nota: `Liquidado por tienda aliada (${formatMXN(pendingAmount > 0 ? pendingAmount : total)})`
     });
 
-    const saved = await storageAdapter.saveItem(STORES.ORDERS, {
+    const saved = await persistOrderAndSync({
       ...ord,
       precioTotal: total,
       anticipo: total,
@@ -690,13 +693,6 @@ export async function markAllyOrdersAsPaid(orderIds = [], metodoPago = 'EFECTIVO
   };
 }
 
-/**
- * Actualiza el estado de una orden y, si se abona o liquida saldo, lo registra en caja
- * @param {string} orderId
- * @param {Object} updates
- * @param {Object} session
- * @returns {Promise<Object>}
- */
 export async function updateOrderStatusAndPayment(
   orderId,
   { nuevoEstado, abonoExtra = 0, metodoPago = 'EFECTIVO', nota = '' },
@@ -731,11 +727,11 @@ export async function updateOrderStatusAndPayment(
     });
   }
 
-  const updated = await storageAdapter.saveItem(STORES.ORDERS, {
+  const updated = await persistOrderAndSync({
     ...order,
     estado: nextState,
     etapaAliado: nextEtapaAliado,
-    fechaEntrega: nextState === 'ENTREGADO' ? new Date().toISOString() : order.fechaEntrega || null,
+    fechaEntrega: nextState === 'ENTREGADO' ? order.fechaEntrega || new Date().toISOString() : order.fechaEntrega || null,
     anticipo: nuevoAnticipo,
     saldoPendiente: nuevoSaldo,
     pagadoTienda: isNowPaidAlly,
@@ -757,12 +753,6 @@ export async function updateOrderStatusAndPayment(
   return updated;
 }
 
-/**
- * Construye el enlace de WhatsApp según el evento de la orden
- * @param {Object} order
- * @param {'ordenRecibida'|'ordenLista'|'ordenEntregada'} eventType
- * @returns {string}
- */
 export function buildOrderWhatsAppLink(order, eventType = 'ordenRecibida') {
   const cfg = storageAdapter.getConfig();
   const templates = cfg.whatsappTemplates || {};

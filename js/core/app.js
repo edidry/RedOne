@@ -9,8 +9,9 @@
  * - Carga los módulos de servicios y vistas mediante importación dinámica
  *   protegida (Promise.allSettled) para evitar pantalla negra si un módulo
  *   aún está en construcción.
- * - Aplica automáticamente el tema/color asignado al rol, empleado o tienda
- *   aliada activa mediante storageAdapter.resolveThemeForSession(session).
+ * - Aplica automáticamente el tema/color y la base visual asignados al rol,
+ *   empleado o tienda aliada activa mediante
+ *   storageAdapter.resolveThemeForSession(session).
  * - Integra acceso rápido al lector QR para localizar órdenes por folio/QR.
  * - Aísla la experiencia cuando entra una Tienda Aliada (TIENDA_ALIADA),
  *   ocultando la barra lateral y los menús del taller para dejar únicamente
@@ -172,7 +173,7 @@ async function loadSystemModulesSafely() {
 }
 
 /**
- * Aplica los colores de marca (según rol, empleado o tienda aliada) y etiquetas editables
+ * Aplica los colores de marca (según rol, empleado o tienda aliada), base visual y etiquetas editables
  * @param {Object|null} sessionOverride
  */
 function applyWorkshopThemeAndLabels(sessionOverride = undefined) {
@@ -183,9 +184,19 @@ function applyWorkshopThemeAndLabels(sessionOverride = undefined) {
   const cfg = storageAdapter.getConfig();
   const resolvedTheme = storageAdapter.resolveThemeForSession(currentActiveSession);
   const accent = resolvedTheme?.accentColor || cfg.theme?.accentColor || '#EF4444';
+  const surfaceTheme =
+    resolvedTheme?.surfaceTheme ||
+    cfg.theme?.surfaceTheme ||
+    cfg.theme?.surface ||
+    '';
 
   document.documentElement.style.setProperty('--theme-accent', accent);
   document.documentElement.style.setProperty('--theme-accent-soft', `${accent}26`);
+
+  if (surfaceTheme) {
+    document.documentElement.setAttribute('data-surface', surfaceTheme);
+    document.body?.setAttribute('data-surface', surfaceTheme);
+  }
 
   const workshopName = cfg.workshop?.nombre || 'RedOne';
   const desktopBrand = document.getElementById('brand-workshop-name');
@@ -341,6 +352,8 @@ async function mountAuthenticatedShell(session) {
       return;
     }
     if (!viewContainer) return;
+
+    applyWorkshopThemeAndLabels(currentActiveSession);
 
     try {
       await navigateTo(routeName, viewContainer, session);

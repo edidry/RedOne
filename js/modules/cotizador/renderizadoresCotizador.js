@@ -559,6 +559,11 @@ export function renderizarHistorialPresupuestos({
                       ? `<button type="button" data-hist-convert="${escaparHtml(q.id)}" data-mode="EXTRAS" class="btn btn-secondary btn-sm">A Recepción Extras</button>`
                       : ''
                   }
+                  ${
+                    Number(q.totalComboOledExtras) > 0 && Number(q.totalExtras) > 0
+                      ? `<button type="button" data-hist-convert="${escaparHtml(q.id)}" data-mode="COMBO_OLED" class="btn btn-success btn-sm">Combo OLED + Extras</button>`
+                      : ''
+                  }
                 `
                 : `
                   <button type="button" data-hist-convert="${escaparHtml(q.id)}" data-mode="GENERAL" class="btn btn-primary btn-sm">

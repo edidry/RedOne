@@ -27,6 +27,8 @@ import { isAdmin, isAllyStore, isCounterModeActive, toggleCounterMode } from './
 import { navigateTo, resolveCurrentRoute } from './router.js';
 
 let currentActiveSession = null;
+let hashListenerBound = false;
+let shellControlsBound = false;
 
 /**
  * Muestra una notificación flotante global en pantalla (sin inyectar HTML crudo)
@@ -101,7 +103,9 @@ async function triggerQrScannerLookup() {
 
         const viewContainer = document.getElementById('app-view-container');
         if (viewContainer && currentActiveSession) {
-          window.location.hash = '#control';
+          if (window.location.hash !== '#control') {
+            window.location.hash = '#control';
+          }
           await navigateTo('control', viewContainer, currentActiveSession);
         }
 
@@ -194,8 +198,12 @@ function applyWorkshopThemeAndLabels(sessionOverride = undefined) {
   document.documentElement.style.setProperty('--theme-accent-soft', `${accent}26`);
 
   if (surfaceTheme) {
-    document.documentElement.setAttribute('data-surface', surfaceTheme);
-    document.body?.setAttribute('data-surface', surfaceTheme);
+    if (typeof window.applyRedOneSurface === 'function') {
+      window.applyRedOneSurface(surfaceTheme);
+    } else {
+      document.documentElement.setAttribute('data-surface', surfaceTheme);
+      document.body?.setAttribute('data-surface', surfaceTheme);
+    }
   }
 
   const workshopName = cfg.workshop?.nombre || 'RedOne';
@@ -345,8 +353,12 @@ async function mountAuthenticatedShell(session) {
   const defaultRoute = allyMode ? 'aliados' : 'dashboard';
 
   const renderCurrentHashRoute = async () => {
-    let routeName = resolveCurrentRoute(defaultRoute);
-    if (allyMode && routeName !== 'aliados') {
+    if (!currentActiveSession) return;
+    const activeAlly = isAllyStore(currentActiveSession.role);
+    const activeDefault = activeAlly ? 'aliados' : 'dashboard';
+    let routeName = resolveCurrentRoute(activeDefault);
+
+    if (activeAlly && routeName !== 'aliados') {
       routeName = 'aliados';
       window.location.hash = '#aliados';
       return;
@@ -356,7 +368,7 @@ async function mountAuthenticatedShell(session) {
     applyWorkshopThemeAndLabels(currentActiveSession);
 
     try {
-      await navigateTo(routeName, viewContainer, session);
+      await navigateTo(routeName, viewContainer, currentActiveSession);
     } catch (err) {
       console.error('[RedOne] Error renderizando vista:', err);
       viewContainer.innerHTML = `
@@ -369,34 +381,46 @@ async function mountAuthenticatedShell(session) {
     }
   };
 
-  // Alternar Privacidad Visual en Mostrador y re-renderizar vista actual
-  const handleCounterToggle = async () => {
-    const isNowCounter = toggleCounterMode();
-    syncCounterModeButtonsUI();
-    showToast(
-      isNowCounter
-        ? 'Modo Mostrador activado: costos internos ocultos en pantalla.'
-        : 'Vista Admin restaurada: costos y utilidades visibles.',
-      isNowCounter ? 'warning' : 'info'
-    );
-    await renderCurrentHashRoute();
-  };
+  if (!shellControlsBound) {
+    shellControlsBound = true;
 
-  document.getElementById('btn-toggle-counter-mode')?.addEventListener('click', handleCounterToggle);
-  document.getElementById('btn-toggle-counter-mobile')?.addEventListener('click', handleCounterToggle);
+    // Alternar Privacidad Visual en Mostrador y re-renderizar vista actual
+    const handleCounterToggle = async () => {
+      const isNowCounter = toggleCounterMode();
+      syncCounterModeButtonsUI();
+      showToast(
+        isNowCounter
+          ? 'Modo Mostrador activado: costos internos ocultos en pantalla.'
+          : 'Vista Admin restaurada: costos y utilidades visibles.',
+        isNowCounter ? 'warning' : 'info'
+      );
+      await renderCurrentHashRoute();
+    };
 
-  // Cierre de sesión
-  const handleLogout = () => {
-    currentActiveSession = null;
-    logoutSession();
-    window.location.hash = '';
-    window.location.reload();
-  };
+    document.getElementById('btn-toggle-counter-mode')?.addEventListener('click', handleCounterToggle);
+    document.getElementById('btn-toggle-counter-mobile')?.addEventListener('click', handleCounterToggle);
 
-  document.getElementById('btn-logout-desktop')?.addEventListener('click', handleLogout);
-  document.getElementById('btn-logout-mobile')?.addEventListener('click', handleLogout);
+    // Cierre de sesión
+    const handleLogout = () => {
+      currentActiveSession = null;
+      logoutSession();
+      try {
+        sessionStorage.removeItem('redone_qr_lookup_folio');
+      } catch (_) {}
+      if (window.location.hash) {
+        window.history.replaceState(null, '', window.location.pathname + window.location.search);
+      }
+      window.location.reload();
+    };
 
-  window.addEventListener('hashchange', renderCurrentHashRoute);
+    document.getElementById('btn-logout-desktop')?.addEventListener('click', handleLogout);
+    document.getElementById('btn-logout-mobile')?.addEventListener('click', handleLogout);
+  }
+
+  if (!hashListenerBound) {
+    hashListenerBound = true;
+    window.addEventListener('hashchange', renderCurrentHashRoute);
+  }
 
   if (!window.location.hash || (allyMode && window.location.hash !== '#aliados')) {
     window.location.hash = `#${defaultRoute}`;

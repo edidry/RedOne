@@ -4,11 +4,13 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta id="meta-theme-color" name="theme-color" content="#0F1218" />
-  <meta name="description" content="RedOne · Sistema Integral Offline-First de Taller, Cotizador Pro y POS en MXN" />
+  <meta name="description" content="RedOne · Sistema Integral Offline-First de Taller, Cotizador Pro, POS y Tiendas Aliadas en MXN" />
   <title>RedOne · Gestión Integral de Taller y POS</title>
 
-  <!-- Manifiesto PWA para funcionamiento Offline en Taller -->
-  <link rel="manifest" href="manifest.json" />
+  <!-- Manifiesto e Íconos PWA para funcionamiento Offline en Taller -->
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/png" href="./assets/icon-192.png" />
+  <link rel="apple-touch-icon" href="./assets/icon-192.png" />
 
   <!-- Aplicación temprana de Base Visual (Negro / Blanco / Pizarra / Crema) sin parpadeo -->
   <script>
@@ -28,7 +30,7 @@
         if (meta) meta.setAttribute('content', SURFACE_META[chosen] || '#0F1218');
 
         var isLight = chosen === 'light' || chosen === 'warm';
-        var logoSrc = isLight ? 'assets/logo-light.png' : 'assets/logo-dark.png';
+        var logoSrc = isLight ? './assets/logo-light.png' : './assets/logo-dark.png';
         var logos = document.querySelectorAll('.js-brand-logo');
         for (var i = 0; i < logos.length; i++) {
           if (logos[i].getAttribute('data-active-src') !== logoSrc) {
@@ -64,20 +66,20 @@
   <link
     id="fa-stylesheet"
     rel="stylesheet"
-    href="vendor/fontawesome/css/all.min.css"
+    href="./vendor/fontawesome/css/all.min.css"
     onerror="this.onerror=null;this.href='https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css';"
   />
 
   <!-- QRCode.js: carga local en vendor/ con respaldo automático desde CDN -->
   <script
     id="qrcode-script"
-    src="vendor/qrcode.min.js"
+    src="./vendor/qrcode.min.js"
     defer
     onerror="this.onerror=null;var s=document.createElement('script');s.src='https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js';s.defer=true;document.head.appendChild(s);"
   ></script>
 
   <!-- Estilos autosuficientes locales -->
-  <link rel="stylesheet" href="css/styles.css" />
+  <link rel="stylesheet" href="./css/styles.css" />
 
   <!-- Resguardo de dimensiones del logo en pantalla de acceso -->
   <style>
@@ -251,10 +253,10 @@
         <!-- Logo oficial adaptativo (dark/light) con fallback automático -->
         <div class="brand-logo-wrap">
           <img
-            src="assets/logo-dark.png"
+            src="./assets/logo-dark.png"
             alt="RedOne"
             class="brand-logo-img js-brand-logo"
-            onerror="if(this.src.indexOf('logo-light.png')!==-1){this.onerror=null;this.src='assets/logo-dark.png';return;}this.style.display='none';document.getElementById('brand-logo-fallback').style.display='flex';"
+            onerror="if(this.src.indexOf('logo-light.png')!==-1){this.onerror=null;this.src='./assets/logo-dark.png';return;}this.style.display='none';document.getElementById('brand-logo-fallback').style.display='flex';"
           />
           <div id="brand-logo-fallback" class="brand-badge" style="display:none;" aria-hidden="true">
             <i class="fa-solid fa-microchip"></i>
@@ -376,11 +378,11 @@
         <div class="mobile-brand-wrap">
           <!-- Logo móvil adaptativo con fallback -->
           <img
-            src="assets/logo-dark.png"
+            src="./assets/logo-dark.png"
             alt="RedOne"
             class="js-brand-logo"
             style="height: 1.85rem; object-fit: contain;"
-            onerror="if(this.src.indexOf('logo-light.png')!==-1){this.onerror=null;this.src='assets/logo-dark.png';return;}this.style.display='none';document.getElementById('mobile-brand-badge-fallback').style.display='flex';"
+            onerror="if(this.src.indexOf('logo-light.png')!==-1){this.onerror=null;this.src='./assets/logo-dark.png';return;}this.style.display='none';document.getElementById('mobile-brand-badge-fallback').style.display='flex';"
           />
           <div id="mobile-brand-badge-fallback" class="mobile-brand-badge" style="display:none;" aria-hidden="true">
             <i class="fa-solid fa-microchip"></i>
@@ -484,14 +486,27 @@
 
   <!-- REGISTRO DE SERVICE WORKER PARA FUNCIONAMIENTO OFFLINE -->
   <script>
-    if ('serviceWorker' in navigator && window.location.protocol !== 'file:') {
+    (function () {
+      if (!('serviceWorker' in navigator) || window.location.protocol === 'file:') return;
+      var isLocal =
+        window.location.hostname === 'localhost' ||
+        window.location.hostname === '127.0.0.1';
+      if (!window.isSecureContext && !isLocal) return;
+
       window.addEventListener('load', function () {
-        navigator.serviceWorker.register('./sw.js').catch(function () {});
+        navigator.serviceWorker
+          .register('./sw.js', { scope: './' })
+          .then(function (reg) {
+            if (reg && typeof reg.update === 'function') {
+              reg.update().catch(function () {});
+            }
+          })
+          .catch(function () {});
       });
-    }
+    })();
   </script>
 
   <!-- PUNTO DE ENTRADA PRINCIPAL ES MODULE -->
-  <script type="module" src="js/core/app.js"></script>
+  <script type="module" src="./js/core/app.js"></script>
 </body>
 </html>

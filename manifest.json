@@ -1,10 +1,26 @@
 {
-  "name": "RedOne · Taller, POS y Streaming",
+  "name": "RedOne · Taller, POS y Cotizador",
   "short_name": "RedOne",
-  "start_url": "./index.html",
+  "description": "Sistema integral offline-first de taller, punto de venta, cotización y tiendas aliadas RedOne en Pesos Mexicanos (MXN).",
+  "start_url": "./",
+  "scope": "./",
   "display": "standalone",
+  "orientation": "portrait-primary",
   "background_color": "#0F1218",
   "theme_color": "#0F1218",
   "lang": "es-MX",
-  "icons": []
+  "icons": [
+    {
+      "src": "./assets/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./assets/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
 }

@@ -13,6 +13,8 @@
  * - Registra anticipos, abonos y liquidaciones (individuales o por lote B2B)
  *   en Corte de Caja (STORES.CASH_MOVEMENTS).
  * - Sincroniza cambios con Google Sheets vía cloudSyncService cuando está activo.
+ * - Incluye enlace público de seguimiento (seguimiento.html?folio=...) en los
+ *   mensajes de WhatsApp de orden recibida, avance y listo para entregar.
  */
 
 import { storageAdapter, STORES } from './storageAdapter.js';
@@ -75,6 +77,29 @@ export function interpolateTemplate(template, variables = {}) {
   return String(template || '').replace(/\{([a-zA-Z0-9_]+)\}/g, (_, key) => {
     return variables[key] !== undefined && variables[key] !== null ? String(variables[key]) : '';
   });
+}
+
+export function buildOrderTrackingUrl(order = {}) {
+  const rawCode = String(order?.folio || order?.id || '').trim();
+  const folioParam = encodeURIComponent(rawCode);
+
+  if (typeof window === 'undefined' || !window.location) {
+    return folioParam ? `seguimiento.html?folio=${folioParam}` : 'seguimiento.html';
+  }
+
+  try {
+    const baseHref = String(window.location.href || '').split('#')[0].split('?')[0];
+    const dirHref = baseHref.endsWith('/')
+      ? baseHref
+      : baseHref.replace(/[^/]*$/, '');
+    const targetUrl = new URL('seguimiento.html', dirHref || window.location.origin + '/');
+    if (rawCode) {
+      targetUrl.searchParams.set('folio', rawCode);
+    }
+    return targetUrl.toString();
+  } catch (_err) {
+    return folioParam ? `seguimiento.html?folio=${folioParam}` : 'seguimiento.html';
+  }
 }
 
 export async function generateNextFolio(storeName, prefix = 'ORD') {
@@ -761,18 +786,28 @@ export function buildOrderWhatsAppLink(order, eventType = 'ordenRecibida') {
     templates.ordenRecibida ||
     'Hola *{cliente}*, actualización de tu orden *{folio}* ({equipo}) en *RedOne*.';
 
-  const message = interpolateTemplate(template, {
+  const trackingUrl = buildOrderTrackingUrl(order);
+  const statusLabel = STATUS_LABELS[order?.estado] || String(order?.estado || 'En proceso');
+
+  let message = interpolateTemplate(template, {
     cliente: order.clienteNombre,
     equipo: order.equipoCompleto,
     folio: order.folio,
+    estado: statusLabel,
     servicio: order.servicioSolicitado,
     total: formatMXN(order.precioTotal),
     anticipo: formatMXN(order.anticipo),
     saldo: formatMXN(order.saldoPendiente),
     tiempoEntrega: order.tiempoEntrega,
     garantiaTexto: order.garantiaTexto,
-    accesoriosFaltantes: order.accesoriosExclusionTexto
+    accesoriosFaltantes: order.accesoriosExclusionTexto,
+    linkSeguimiento: trackingUrl,
+    enlace: trackingUrl
   });
+
+  if (trackingUrl && !message.includes(trackingUrl)) {
+    message = `${message.trim()}\n\nConsulta el estado y fotos de tu equipo aquí:\n${trackingUrl}`;
+  }
 
   return buildWhatsAppUrl(order.clienteTelefono, message);
 }
@@ -784,6 +819,7 @@ export default {
   sanitizeMexicanPhone,
   buildWhatsAppUrl,
   interpolateTemplate,
+  buildOrderTrackingUrl,
   generateNextFolio,
   evaluateAccessoriesChecklist,
   recordCashMovement,

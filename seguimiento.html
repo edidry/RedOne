@@ -28,6 +28,46 @@
       --accent-soft: rgba(239, 68, 68, 0.14);
     }
 
+    html[data-surface="dark"] {
+      --bg-base: #0F1218;
+      --bg-card: #181C24;
+      --bg-input: #10141C;
+      --border-subtle: #283040;
+      --text-primary: #F8FAFC;
+      --text-secondary: #CBD5E1;
+      --text-muted: #94A3B8;
+    }
+
+    html[data-surface="slate"] {
+      --bg-base: #1E293B;
+      --bg-card: #28354B;
+      --bg-input: #182232;
+      --border-subtle: #3B4B64;
+      --text-primary: #F8FAFC;
+      --text-secondary: #E2E8F0;
+      --text-muted: #94A3B8;
+    }
+
+    html[data-surface="light"] {
+      --bg-base: #F1F5F9;
+      --bg-card: #FFFFFF;
+      --bg-input: #F8FAFC;
+      --border-subtle: #CBD5E1;
+      --text-primary: #0F172A;
+      --text-secondary: #334155;
+      --text-muted: #64748B;
+    }
+
+    html[data-surface="warm"] {
+      --bg-base: #F5F2EB;
+      --bg-card: #FFFDF9;
+      --bg-input: #FBF8F1;
+      --border-subtle: #D6D0C2;
+      --text-primary: #1C1917;
+      --text-secondary: #44403C;
+      --text-muted: #78716C;
+    }
+
     * {
       box-sizing: border-box;
     }
@@ -40,6 +80,7 @@
       background: var(--bg-base);
       color: var(--text-primary);
       font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      transition: background-color 0.18s ease, color 0.18s ease;
     }
 
     .seg-shell {
@@ -53,7 +94,20 @@
       border: 1px solid var(--border-subtle);
       border-radius: 1rem;
       padding: 1.1rem 1.2rem;
-      box-shadow: 0 14px 34px rgba(0, 0, 0, 0.35);
+      box-shadow: 0 14px 34px rgba(0, 0, 0, 0.18);
+      transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease;
+    }
+
+    .seg-title {
+      color: var(--text-primary);
+    }
+
+    .seg-muted {
+      color: var(--text-muted);
+    }
+
+    .seg-secondary {
+      color: var(--text-secondary);
     }
 
     .seg-input {
@@ -84,7 +138,7 @@
       border: 1px solid transparent;
       cursor: pointer;
       text-decoration: none;
-      transition: transform 0.12s ease, opacity 0.15s ease;
+      transition: transform 0.12s ease, opacity 0.15s ease, background-color 0.15s ease;
     }
 
     .seg-btn:active {
@@ -100,6 +154,13 @@
       background: var(--bg-input);
       color: var(--text-primary);
       border-color: var(--border-subtle);
+    }
+
+    .seg-box-item {
+      padding: 0.75rem 0.85rem;
+      border-radius: 0.75rem;
+      background: var(--bg-input);
+      border: 1px solid var(--border-subtle);
     }
 
     .seg-photo-grid {
@@ -126,51 +187,59 @@
 </head>
 <body>
   <div class="seg-shell space-y-5">
-    <!-- Encabezado de Marca -->
-    <header class="seg-card flex flex-wrap items-center justify-between gap-3" style="border-top:3px solid var(--accent);">
-      <div class="flex items-center gap-3">
-        <img
-          src="./assets/logo-dark.png"
-          alt="RedOne"
-          style="max-height:42px;max-width:135px;width:auto;height:auto;object-fit:contain;"
-          onerror="this.style.display='none';document.getElementById('seg-brand-fallback').style.display='flex';"
-        />
-        <div
-          id="seg-brand-fallback"
-          style="display:none;width:2.5rem;height:2.5rem;border-radius:0.75rem;align-items:center;justify-content:center;background:var(--accent-soft);color:var(--accent);border:1px solid var(--accent);"
-        >
-          <i class="fa-solid fa-mobile-screen-button"></i>
+    <!-- Encabezado de Marca y Redes Sociales -->
+    <header class="seg-card space-y-3.5" style="border-top:3px solid var(--accent);">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-3">
+          <img
+            id="seg-brand-logo"
+            src="./assets/logo-dark.png"
+            alt="RedOne"
+            style="max-height:42px;max-width:135px;width:auto;height:auto;object-fit:contain;"
+            onerror="this.style.display='none';document.getElementById('seg-brand-fallback').style.display='flex';"
+          />
+          <div
+            id="seg-brand-fallback"
+            style="display:none;width:2.5rem;height:2.5rem;border-radius:0.75rem;align-items:center;justify-content:center;background:var(--accent-soft);color:var(--accent);border:1px solid var(--accent);"
+          >
+            <i class="fa-solid fa-mobile-screen-button"></i>
+          </div>
+          <div>
+            <h1 class="seg-title text-lg font-black tracking-tight m-0">RedOne · Seguimiento de Equipo</h1>
+            <p class="seg-muted text-xs m-0">Consulta el estado de tu reparación, fotos y detalles en Pesos Mexicanos ($0.00 MXN)</p>
+          </div>
         </div>
-        <div>
-          <h1 class="text-lg font-black tracking-tight text-white m-0">RedOne · Seguimiento de Equipo</h1>
-          <p class="text-xs text-slate-400 m-0">Consulta el estado de tu reparación, fotos y detalles en Pesos Mexicanos ($0.00 MXN)</p>
+
+        <div class="flex items-center gap-2">
+          <a
+            id="seg-social-facebook"
+            href="https://www.facebook.com/"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="seg-btn seg-btn-secondary"
+            aria-label="Facebook de RedOne"
+          >
+            <i class="fa-brands fa-facebook text-sky-400" aria-hidden="true"></i>
+            <span>Facebook</span>
+          </a>
+          <a
+            id="seg-social-tiktok"
+            href="https://www.tiktok.com/"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="seg-btn seg-btn-secondary"
+            aria-label="TikTok de RedOne"
+          >
+            <i class="fa-brands fa-tiktok text-pink-400" aria-hidden="true"></i>
+            <span>TikTok</span>
+          </a>
         </div>
       </div>
 
-      <div class="flex items-center gap-2">
-        <a
-          id="seg-social-facebook"
-          href="https://www.facebook.com/"
-          target="_blank"
-          rel="noopener noreferrer"
-          class="seg-btn seg-btn-secondary"
-          aria-label="Facebook de RedOne"
-        >
-          <i class="fa-brands fa-facebook text-sky-400" aria-hidden="true"></i>
-          <span>Facebook</span>
-        </a>
-        <a
-          id="seg-social-tiktok"
-          href="https://www.tiktok.com/"
-          target="_blank"
-          rel="noopener noreferrer"
-          class="seg-btn seg-btn-secondary"
-          aria-label="TikTok de RedOne"
-        >
-          <i class="fa-brands fa-tiktok text-pink-400" aria-hidden="true"></i>
-          <span>TikTok</span>
-        </a>
-      </div>
+      <p class="seg-secondary text-xs m-0 pt-2.5" style="border-top:1px solid var(--border-subtle);line-height:1.45;">
+        <i class="fa-brands fa-tiktok text-pink-400 mr-1" aria-hidden="true"></i>
+        <strong>Síguenos y mira la reparación de tu equipo:</strong> a veces transmitimos en vivo o subimos videos de reparaciones en TikTok; revisa nuestro perfil por si alcanzamos a grabar o subir tu equipo (no siempre da tiempo de grabar todos).
+      </p>
     </header>
 
     <!-- Buscador por Folio -->
@@ -189,7 +258,7 @@
           <span>Consultar Estado</span>
         </button>
       </form>
-      <p id="seg-status-hint" class="text-xs text-slate-400 m-0">
+      <p id="seg-status-hint" class="seg-muted text-xs m-0">
         Si abriste este enlace desde WhatsApp, tu folio se cargará automáticamente.
       </p>
     </section>
@@ -197,39 +266,44 @@
     <!-- Resultado de la Orden -->
     <section id="seg-result-container" class="space-y-4" aria-live="polite">
       <div class="seg-card text-center py-8 space-y-2">
-        <i class="fa-solid fa-clipboard-list text-2xl text-slate-400" aria-hidden="true"></i>
-        <h2 class="text-base font-extrabold text-white m-0">Esperando consulta de folio</h2>
-        <p class="text-xs text-slate-400 m-0">Escribe un folio o abre el enlace enviado por WhatsApp para ver el avance de tu equipo.</p>
+        <i class="fa-solid fa-clipboard-list text-2xl seg-muted" aria-hidden="true"></i>
+        <h2 class="seg-title text-base font-extrabold m-0">Esperando consulta de folio</h2>
+        <p class="seg-muted text-xs m-0">Escribe un folio o abre el enlace enviado por WhatsApp para ver el avance de tu equipo.</p>
       </div>
     </section>
 
     <!-- Pie con Redes Sociales -->
-    <footer class="seg-card flex flex-wrap items-center justify-between gap-3">
-      <div class="text-xs text-slate-400">
-        <strong class="text-slate-200">RedOne</strong> · Síguenos en nuestras redes sociales
+    <footer class="seg-card space-y-2.5">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="seg-muted text-xs">
+          <strong class="seg-title">RedOne</strong> · Síguenos en nuestras redes sociales
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <a
+            id="seg-footer-facebook"
+            href="https://www.facebook.com/"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="seg-btn seg-btn-secondary"
+          >
+            <i class="fa-brands fa-facebook text-sky-400" aria-hidden="true"></i>
+            <span>Facebook</span>
+          </a>
+          <a
+            id="seg-footer-tiktok"
+            href="https://www.tiktok.com/"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="seg-btn seg-btn-secondary"
+          >
+            <i class="fa-brands fa-tiktok text-pink-400" aria-hidden="true"></i>
+            <span>TikTok</span>
+          </a>
+        </div>
       </div>
-      <div class="flex flex-wrap items-center gap-2">
-        <a
-          id="seg-footer-facebook"
-          href="https://www.facebook.com/"
-          target="_blank"
-          rel="noopener noreferrer"
-          class="seg-btn seg-btn-secondary"
-        >
-          <i class="fa-brands fa-facebook text-sky-400" aria-hidden="true"></i>
-          <span>Facebook</span>
-        </a>
-        <a
-          id="seg-footer-tiktok"
-          href="https://www.tiktok.com/"
-          target="_blank"
-          rel="noopener noreferrer"
-          class="seg-btn seg-btn-secondary"
-        >
-          <i class="fa-brands fa-tiktok text-pink-400" aria-hidden="true"></i>
-          <span>TikTok</span>
-        </a>
-      </div>
+      <p class="seg-secondary text-xs m-0 pt-2" style="border-top:1px solid var(--border-subtle);line-height:1.45;">
+        Síguenos y observa la reparación de tu equipo en TikTok o Facebook cuando logremos grabarlo o hacer <em>live</em> — ¡quizá ahí esté tu equipo, aunque no siempre alcanzamos a grabar todos!
+      </p>
     </footer>
   </div>
 
@@ -240,6 +314,19 @@
       var ORDERS_STORE = 'orders';
       var DEFAULT_APPS_SCRIPT_URL =
         'https://script.google.com/macros/s/AKfycbxrpPMSiGCpMe_RLijs3qfP_pQCX1Kjg1rw5hlgSXlfVsYR6Yxlw2TACrcOp5W97yBFqw/exec';
+
+      var VALID_SURFACES = { light: true, dark: true, slate: true, warm: true };
+
+      var THEME_ACCENTS = {
+        redone_crimson: '#EF4444',
+        sapphire_blue: '#3B82F6',
+        emerald_green: '#10B981',
+        electric_cyan: '#06B6D4',
+        amber_gold: '#F59E0B',
+        violet_royal: '#8B5CF6',
+        rose_magenta: '#EC4899',
+        lime_volt: '#84CC16'
+      };
 
       function escapeHtml(value) {
         return String(value ?? '')
@@ -272,19 +359,19 @@
       function formatStageBadge(status) {
         var code = String(status || '').toUpperCase();
         var map = {
-          POR_ENVIAR_TALLER: { label: 'Por Enviar a Taller', cls: 'bg-slate-500/15 text-slate-300 border-slate-500/40' },
-          RECIBIDO: { label: 'Recibido', cls: 'bg-sky-500/15 text-sky-300 border-sky-500/40' },
-          EN_DIAGNOSTICO: { label: 'En Diagnóstico', cls: 'bg-indigo-500/15 text-indigo-300 border-indigo-500/40' },
-          ESPERANDO_PIEZA: { label: 'Esperando Pieza', cls: 'bg-amber-500/15 text-amber-300 border-amber-500/40' },
-          EN_REPARACION: { label: 'En Reparación', cls: 'bg-orange-500/15 text-orange-300 border-orange-500/40' },
-          LISTO: { label: 'Listo para Entrega', cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40' },
-          LISTO_PARA_ENTREGAR: { label: 'Listo para Entrega', cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40' },
-          ENTREGADO: { label: 'Entregado', cls: 'bg-teal-500/15 text-teal-300 border-teal-500/40' },
-          CANCELADO: { label: 'Cancelado', cls: 'bg-rose-500/15 text-rose-300 border-rose-500/40' }
+          POR_ENVIAR_TALLER: { label: 'Por Enviar a Taller', cls: 'bg-slate-500/15 text-slate-400 border-slate-500/40' },
+          RECIBIDO: { label: 'Recibido', cls: 'bg-sky-500/15 text-sky-400 border-sky-500/40' },
+          EN_DIAGNOSTICO: { label: 'En Diagnóstico', cls: 'bg-indigo-500/15 text-indigo-400 border-indigo-500/40' },
+          ESPERANDO_PIEZA: { label: 'Esperando Pieza', cls: 'bg-amber-500/15 text-amber-400 border-amber-500/40' },
+          EN_REPARACION: { label: 'En Reparación', cls: 'bg-orange-500/15 text-orange-400 border-orange-500/40' },
+          LISTO: { label: 'Listo para Entrega', cls: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/40' },
+          LISTO_PARA_ENTREGAR: { label: 'Listo para Entrega', cls: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/40' },
+          ENTREGADO: { label: 'Entregado', cls: 'bg-teal-500/15 text-teal-400 border-teal-500/40' },
+          CANCELADO: { label: 'Cancelado', cls: 'bg-rose-500/15 text-rose-400 border-rose-500/40' }
         };
         var item = map[code] || {
           label: code ? code.replace(/_/g, ' ') : 'En proceso',
-          cls: 'bg-white/10 text-slate-200 border-white/20'
+          cls: 'bg-slate-500/15 text-slate-400 border-slate-500/40'
         };
         return '<span class="inline-block text-xs font-extrabold px-3 py-1 rounded-full border ' + item.cls + '">' + escapeHtml(item.label) + '</span>';
       }
@@ -302,10 +389,67 @@
         return {};
       }
 
-      function applySocialLinksFromConfig() {
+      function applyThemeAndSocialFromConfig() {
+        var parsed = readStoredConfig();
+        var themeCfg = parsed && parsed.theme ? parsed.theme : {};
+        var localSurface = '';
+        try {
+          localSurface = localStorage.getItem('redone_surface_theme') || '';
+        } catch (_) {}
+
+        var rawSurface =
+          localSurface ||
+          (parsed && parsed.surfaceTheme) ||
+          themeCfg.surface ||
+          'dark';
+        var surface = VALID_SURFACES[rawSurface] ? rawSurface : 'dark';
+        document.documentElement.setAttribute('data-surface', surface);
+
+        var accent =
+          themeCfg.accentColor ||
+          THEME_ACCENTS[themeCfg.themeId] ||
+          '#EF4444';
+        document.documentElement.style.setProperty('--accent', accent);
+        document.documentElement.style.setProperty('--theme-accent', accent);
+
+        var metaTheme = document.querySelector('meta[name="theme-color"]');
+        if (metaTheme) {
+          var bgMap = {
+            dark: '#0F1218',
+            slate: '#1E293B',
+            light: '#F1F5F9',
+            warm: '#F5F2EB'
+          };
+          metaTheme.setAttribute('content', bgMap[surface] || '#0F1218');
+        }
+
+        var logoEl = document.getElementById('seg-brand-logo');
+        if (logoEl) {
+          var isLightSurface = surface === 'light' || surface === 'warm';
+          var wsCfg = parsed && parsed.workshop ? parsed.workshop : {};
+          var preferredLogo = isLightSurface
+            ? (wsCfg.logoLight || './assets/logo-light.png')
+            : (wsCfg.logoDark || './assets/logo-dark.png');
+          var fallbackLogo = isLightSurface
+            ? './assets/logo-dark.png'
+            : './assets/logo-light.png';
+
+          logoEl.style.display = 'inline-block';
+          logoEl.onerror = function () {
+            if (logoEl.getAttribute('data-tried-fallback') !== '1') {
+              logoEl.setAttribute('data-tried-fallback', '1');
+              logoEl.src = fallbackLogo;
+            } else {
+              logoEl.style.display = 'none';
+              var fb = document.getElementById('seg-brand-fallback');
+              if (fb) fb.style.display = 'flex';
+            }
+          };
+          logoEl.src = preferredLogo;
+        }
+
         var fbUrl = 'https://www.facebook.com/';
         var ttUrl = 'https://www.tiktok.com/';
-        var parsed = readStoredConfig();
         var social = parsed && (parsed.social || parsed.redes || parsed.socialLinks || {});
         if (social.facebook) fbUrl = String(social.facebook).trim() || fbUrl;
         if (social.tiktok) ttUrl = String(social.tiktok).trim() || ttUrl;
@@ -421,11 +565,11 @@
         if (!order) {
           box.innerHTML =
             '<div class="seg-card space-y-2">' +
-            '<div class="flex items-center gap-2 text-amber-300 font-extrabold text-sm">' +
+            '<div class="flex items-center gap-2 text-amber-400 font-extrabold text-sm">' +
             '<i class="fa-solid fa-circle-info" aria-hidden="true"></i>' +
             '<span>No se encontró la orden ' + escapeHtml(queriedFolio) + '</span>' +
             '</div>' +
-            '<p class="text-xs text-slate-400 m-0">' +
+            '<p class="seg-muted text-xs m-0">' +
             'Verifica el folio escrito o contáctanos por Facebook o TikTok para revisar el avance de tu equipo.' +
             '</p>' +
             '</div>';
@@ -452,57 +596,57 @@
                   return (
                     '<div class="seg-photo-card space-y-1.5">' +
                     '<img src="' + escapeHtml(ph.src) + '" alt="' + escapeHtml(ph.label) + '" class="seg-photo-img" />' +
-                    '<div class="text-xs font-bold text-slate-300">' + escapeHtml(ph.label) + '</div>' +
+                    '<div class="seg-secondary text-xs font-bold">' + escapeHtml(ph.label) + '</div>' +
                     '</div>'
                   );
                 })
                 .join('') +
               '</div>'
-            : '<p class="text-xs text-slate-400 m-0">Aún no hay fotografías adjuntas visibles para esta orden.</p>';
+            : '<p class="seg-muted text-xs m-0">Aún no hay fotografías adjuntas visibles para esta orden.</p>';
 
         box.innerHTML =
           '<div class="seg-card space-y-4">' +
-          '<div class="flex flex-wrap items-center justify-between gap-2 border-b border-[#283040] pb-3">' +
+          '<div class="flex flex-wrap items-center justify-between gap-2 pb-3" style="border-bottom:1px solid var(--border-subtle);">' +
           '<div>' +
-          '<div class="text-xs font-mono text-slate-400">FOLIO: <strong class="text-white">' + escapeHtml(order.folio || order.id) + '</strong></div>' +
-          '<h2 class="text-base font-black text-white m-0 mt-0.5">' + escapeHtml(deviceName) + '</h2>' +
+          '<div class="seg-muted text-xs font-mono">FOLIO: <strong class="seg-title">' + escapeHtml(order.folio || order.id) + '</strong></div>' +
+          '<h2 class="seg-title text-base font-black m-0 mt-0.5">' + escapeHtml(deviceName) + '</h2>' +
           '</div>' +
           '<div>' + formatStageBadge(order.estado) + '</div>' +
           '</div>' +
           '<div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">' +
-          '<div class="p-3 rounded-xl bg-[#10141C] border border-[#283040]">' +
-          '<div class="text-slate-400">Cliente</div>' +
-          '<div class="text-sm font-bold text-white mt-0.5">' + escapeHtml(order.clienteNombre || 'Cliente') + '</div>' +
+          '<div class="seg-box-item">' +
+          '<div class="seg-muted">Cliente</div>' +
+          '<div class="seg-title text-sm font-bold mt-0.5">' + escapeHtml(order.clienteNombre || 'Cliente') + '</div>' +
           '</div>' +
-          '<div class="p-3 rounded-xl bg-[#10141C] border border-[#283040]">' +
-          '<div class="text-slate-400">Teléfono</div>' +
-          '<div class="text-sm font-mono font-bold text-white mt-0.5">' + escapeHtml(maskPhone(order.clienteTelefono)) + '</div>' +
+          '<div class="seg-box-item">' +
+          '<div class="seg-muted">Teléfono</div>' +
+          '<div class="seg-title text-sm font-mono font-bold mt-0.5">' + escapeHtml(maskPhone(order.clienteTelefono)) + '</div>' +
           '</div>' +
-          '<div class="p-3 rounded-xl bg-[#10141C] border border-[#283040]">' +
-          '<div class="text-slate-400">Marca y Modelo</div>' +
-          '<div class="text-sm font-bold text-white mt-0.5">' + escapeHtml([order.marca, order.modelo].filter(Boolean).join(' ') || deviceName) + '</div>' +
+          '<div class="seg-box-item">' +
+          '<div class="seg-muted">Marca y Modelo</div>' +
+          '<div class="seg-title text-sm font-bold mt-0.5">' + escapeHtml([order.marca, order.modelo].filter(Boolean).join(' ') || deviceName) + '</div>' +
           '</div>' +
-          '<div class="p-3 rounded-xl bg-[#10141C] border border-[#283040]">' +
-          '<div class="text-slate-400">Servicio / Trabajo</div>' +
-          '<div class="text-sm font-bold text-white mt-0.5">' + escapeHtml(order.servicioSolicitado || 'Servicio de taller') + '</div>' +
+          '<div class="seg-box-item">' +
+          '<div class="seg-muted">Servicio / Trabajo</div>' +
+          '<div class="seg-title text-sm font-bold mt-0.5">' + escapeHtml(order.servicioSolicitado || 'Servicio de taller') + '</div>' +
           '</div>' +
           '</div>' +
           '<div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs pt-1">' +
-          '<div class="p-3 rounded-xl bg-[#10141C] border border-[#283040]">' +
-          '<div class="text-slate-400">Total Estimado</div>' +
-          '<div class="text-sm font-mono font-extrabold text-white mt-0.5">' + escapeHtml(formatMXN(totalVal)) + '</div>' +
+          '<div class="seg-box-item">' +
+          '<div class="seg-muted">Total Estimado</div>' +
+          '<div class="seg-title text-sm font-mono font-extrabold mt-0.5">' + escapeHtml(formatMXN(totalVal)) + '</div>' +
           '</div>' +
-          '<div class="p-3 rounded-xl bg-[#10141C] border border-[#283040]">' +
-          '<div class="text-slate-400">Anticipo</div>' +
-          '<div class="text-sm font-mono font-extrabold text-emerald-300 mt-0.5">' + escapeHtml(formatMXN(depositVal)) + '</div>' +
+          '<div class="seg-box-item">' +
+          '<div class="seg-muted">Anticipo</div>' +
+          '<div class="text-emerald-400 text-sm font-mono font-extrabold mt-0.5">' + escapeHtml(formatMXN(depositVal)) + '</div>' +
           '</div>' +
-          '<div class="p-3 rounded-xl bg-[#10141C] border border-[#283040]">' +
-          '<div class="text-slate-400">Saldo Pendiente</div>' +
-          '<div class="text-sm font-mono font-extrabold text-amber-300 mt-0.5">' + escapeHtml(formatMXN(balanceVal)) + '</div>' +
+          '<div class="seg-box-item">' +
+          '<div class="seg-muted">Saldo Pendiente</div>' +
+          '<div class="text-amber-400 text-sm font-mono font-extrabold mt-0.5">' + escapeHtml(formatMXN(balanceVal)) + '</div>' +
           '</div>' +
           '</div>' +
-          '<div class="space-y-2 pt-1 border-t border-[#283040]">' +
-          '<h3 class="text-sm font-extrabold text-white m-0"><i class="fa-solid fa-images mr-1.5 text-red-400" aria-hidden="true"></i>Imágenes del Equipo y Avance</h3>' +
+          '<div class="space-y-2 pt-2" style="border-top:1px solid var(--border-subtle);">' +
+          '<h3 class="seg-title text-sm font-extrabold m-0"><i class="fa-solid fa-images mr-1.5" style="color:var(--accent);" aria-hidden="true"></i>Imágenes del Equipo y Avance</h3>' +
           photosHtml +
           '</div>' +
           '</div>';
@@ -535,7 +679,7 @@
       }
 
       document.addEventListener('DOMContentLoaded', function () {
-        applySocialLinksFromConfig();
+        applyThemeAndSocialFromConfig();
 
         var form = document.getElementById('seg-search-form');
         if (form) {

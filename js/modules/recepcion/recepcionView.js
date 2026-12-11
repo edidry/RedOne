@@ -13,8 +13,8 @@
  * - Sección desplegable de Costos Extra / Servicios Adicionales con suma
  *   automática al presupuesto y al detalle del servicio.
  * - Campo interno de Mano de Obra (MXN) en Presupuesto y Anticipo: visible
- *   para personal autorizado y contabilizado en el total, sin imprimirse
- *   en el ticket del cliente.
+ *   para personal autorizado y contabilizado sin duplicarse al importar desde
+ *   el Cotizador o editar órdenes existentes, sin imprimirse en el ticket.
  * - Botón flotante de Inventario Rápido: descuenta stock al guardar la orden
  *   y permite devolver stock al eliminar la orden (releaseOrderInventoryStock).
  * - Sincroniza automáticamente las órdenes creadas/editadas en la nube y
@@ -779,7 +779,7 @@ export async function renderRecepcionView(container, session) {
 
                 <div class="form-group">
                   <label for="rec-total-price" class="form-label">
-                    <span>Precio Base al Cliente (MXN) *</span>
+                    <span>${showInternalCost ? 'Precio Servicio / Refacción Cliente (MXN) *' : 'Precio Base al Cliente (MXN) *'}</span>
                   </label>
                   <input
                     type="number"
@@ -888,6 +888,10 @@ export async function renderRecepcionView(container, session) {
   const patternLine = container.querySelector('#rec-pattern-line');
   const patternSeqText = container.querySelector('#rec-pattern-seq-text');
 
+  // Guarda el monto de mano de obra que ya viene incluido dentro de precioTotal
+  // cuando el usuario está en Modo Mostrador (sin ver los inputs internos).
+  let hiddenIncludedLabor = 0;
+
   const hideQuoteOriginBanner = () => {
     if (!quoteOriginBanner) return;
     quoteOriginBanner.classList.add('hidden');
@@ -923,6 +927,7 @@ export async function renderRecepcionView(container, session) {
       formEl?.reset();
       extraItems = [];
       selectedMainInventoryIds = [];
+      hiddenIncludedLabor = 0;
       renderExtrasList();
       renderPhotoUI('');
       setClientTypeUI(isAllySession ? 'SUCURSAL' : 'PUBLICO', matchedSessionBranch?.nombre || sessionBranchName);
@@ -949,13 +954,13 @@ export async function renderRecepcionView(container, session) {
   };
 
   const getInternalLaborAmount = () => {
-    if (!showInternalCost) return 0;
+    if (!showInternalCost) return hiddenIncludedLabor;
     return Math.round(Math.max(0, Number(internalLaborInput?.value) || 0) * 100) / 100;
   };
 
   const getComputedFinalTotal = () => {
     const baseTotal = Math.max(0, Number(totalInput?.value) || 0);
-    const laborVal = getInternalLaborAmount();
+    const laborVal = showInternalCost ? getInternalLaborAmount() : 0;
     const { extraPrice } = getExtrasTotals();
     return Math.round((baseTotal + laborVal + extraPrice) * 100) / 100;
   };
@@ -1334,6 +1339,15 @@ export async function renderRecepcionView(container, session) {
     const existingExtrasPrice = extraItems.reduce((acc, ex) => acc + (Number(ex.precio) || 0), 0);
     const existingExtrasCost = extraItems.reduce((acc, ex) => acc + (Number(ex.costo) || 0), 0);
     const existingLabor = Math.max(0, Number(data.manoObra) || 0);
+    const rawTotal = Math.max(0, Number(data.precioTotal) || 0);
+    const totalWithoutExtras = Math.max(0, rawTotal - existingExtrasPrice);
+
+    // En órdenes guardadas y en borradores del Cotizador, precioTotal ya incluye
+    // la mano de obra. Descontamos existingLabor del campo base cuando los inputs
+    // internos están visibles para que base + manoObra = precioTotal exacto.
+    const includedLaborToSubtract =
+      showInternalCost && totalWithoutExtras >= existingLabor ? existingLabor : 0;
+    hiddenIncludedLabor = !showInternalCost ? existingLabor : 0;
 
     if (partCostInput) {
       partCostInput.value = Math.max(0, (Number(data.costoRefaccion) || 0) - existingExtrasCost);
@@ -1342,8 +1356,7 @@ export async function renderRecepcionView(container, session) {
       internalLaborInput.value = existingLabor;
     }
     if (totalInput) {
-      const rawTotal = Math.max(0, Number(data.precioTotal) || 0);
-      totalInput.value = Math.max(0, rawTotal - existingExtrasPrice);
+      totalInput.value = Math.max(0, totalWithoutExtras - includedLaborToSubtract);
     }
     if (depositInput) depositInput.value = Number(data.anticipo) || 0;
     if (methodInp && data.metodoPagoAnticipo) methodInp.value = data.metodoPagoAnticipo;
@@ -1595,7 +1608,7 @@ export async function renderRecepcionView(container, session) {
 
     const basePartCost = showInternalCost ? Math.max(0, Number(partCostInput?.value) || 0) : 0;
     const internalLabor = getInternalLaborAmount();
-    const baseClientPrice = Math.max(0, Number(totalInput?.value) || 0);
+    const finalOrderTotal = getComputedFinalTotal();
 
     const combinedSupplies = [
       ...(basePartCost > 0 ? [{ id: 'ins_base_rec', concepto: 'Refacción / Pieza principal', costo: basePartCost }] : []),
@@ -1640,7 +1653,7 @@ export async function renderRecepcionView(container, session) {
       pinDesbloqueo: lockType === 'PIN' ? pinInput?.value || '' : '',
       costoRefaccion: basePartCost + extraCost,
       manoObra: internalLabor,
-      precioTotal: baseClientPrice + internalLabor + extraPrice,
+      precioTotal: finalOrderTotal,
       anticipo: Number(depositInput?.value) || 0,
       metodoPagoAnticipo: container.querySelector('#rec-payment-method')?.value || 'EFECTIVO'
     };
@@ -1662,6 +1675,7 @@ export async function renderRecepcionView(container, session) {
       editingOrder = null;
       previousOrderInventoryIds = [];
       selectedMainInventoryIds = [];
+      hiddenIncludedLabor = 0;
       hideQuoteOriginBanner();
       sessionStorage.removeItem('redone_edit_order_id_v1');
       if (titleEl) titleEl.textContent = 'Recepción de Equipo en Taller';
@@ -1718,6 +1732,7 @@ export async function renderRecepcionView(container, session) {
       formEl.reset();
       extraItems = [];
       selectedMainInventoryIds = [];
+      hiddenIncludedLabor = 0;
       renderExtrasList();
       renderPhotoUI('');
       setClientTypeUI(isAllySession ? 'SUCURSAL' : 'PUBLICO', matchedSessionBranch?.nombre || sessionBranchName);

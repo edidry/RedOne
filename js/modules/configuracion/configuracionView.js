@@ -10,6 +10,7 @@
  * - Selector independiente de Base Visual (Negro Carbono / Blanco Puro /
  *   Gris Pizarra / Crema Arena) separado del Color de Acento de Tema.
  * - Alta, edición completa, activación y eliminación de Tiendas Aliadas B2B.
+ * - Redes Sociales (Facebook y TikTok) para la vista pública de seguimiento.
  * - Marca limpia: RedOne (sin R1) · Moneda: Pesos Mexicanos ($0.00 MXN).
  */
 
@@ -391,6 +392,7 @@ function applySurfacePreference(surfaceId) {
 function getNormalizedConfig() {
   const raw = storageAdapter.getConfig() || {};
   const workshop = raw.workshop || {};
+  const social = raw.social || raw.redes || raw.socialLinks || {};
   const labor = raw.labor || raw.tarifas || {};
   const androidLabor = labor.android || {};
   const iphoneLabor = labor.iphone || {};
@@ -434,6 +436,10 @@ function getNormalizedConfig() {
       pieTicket: workshop.pieTicket !== undefined ? String(workshop.pieTicket) : '',
       logoDark: workshop.logoDark || 'assets/logo-dark.png',
       logoLight: workshop.logoLight || 'assets/logo-light.png'
+    },
+    social: {
+      facebook: social.facebook !== undefined ? String(social.facebook).trim() : '',
+      tiktok: social.tiktok !== undefined ? String(social.tiktok).trim() : ''
     },
     theme: {
       surface,
@@ -562,7 +568,7 @@ export async function renderConfiguracionView(container, session = {}) {
   }
 
   const uiState = {
-    openSections: new Set(['nube', 'temas', 'tiendas', 'taller']),
+    openSections: new Set(['nube', 'temas', 'tiendas', 'taller', 'redes']),
     editingBranchIdx: null,
     syncBusy: false,
     lastSyncMessage: ''
@@ -992,6 +998,39 @@ export async function renderConfiguracionView(container, session = {}) {
       </div>
     `;
 
+    const socialBodyHtml = `
+      <p class="cfg-sub" style="margin:0;">
+        Estos enlaces se muestran en la página de seguimiento (<code>seguimiento.html</code>) para que tus clientes visiten tu Facebook y TikTok.
+      </p>
+      <div class="cfg-form-grid cols-2">
+        <div class="form-group">
+          <label for="cfg-social-facebook" class="form-label">
+            <span><i class="fa-brands fa-facebook text-sky-400 mr-1" aria-hidden="true"></i>Enlace de Facebook</span>
+          </label>
+          <input
+            type="url"
+            id="cfg-social-facebook"
+            class="form-input form-input-mono"
+            value="${escapeHtml(cfg.social.facebook)}"
+            placeholder="https://www.facebook.com/tu-pagina"
+          />
+        </div>
+
+        <div class="form-group">
+          <label for="cfg-social-tiktok" class="form-label">
+            <span><i class="fa-brands fa-tiktok text-pink-400 mr-1" aria-hidden="true"></i>Enlace de TikTok</span>
+          </label>
+          <input
+            type="url"
+            id="cfg-social-tiktok"
+            class="form-input form-input-mono"
+            value="${escapeHtml(cfg.social.tiktok)}"
+            placeholder="https://www.tiktok.com/@tu-usuario"
+          />
+        </div>
+      </div>
+    `;
+
     const laborBodyHtml = `
       <div class="cfg-grid-2">
         <div class="card cfg-stack" style="background:var(--bg-input);">
@@ -1177,6 +1216,15 @@ export async function renderConfiguracionView(container, session = {}) {
           })}
 
           ${renderAccordionSection({
+            id: 'redes',
+            icon: 'fa-share-nodes',
+            title: 'Redes Sociales (Facebook y TikTok)',
+            description: 'Configura los enlaces públicos de Facebook y TikTok visibles en la página de seguimiento del cliente.',
+            badgeText: 'Seguimiento',
+            bodyHtml: socialBodyHtml
+          })}
+
+          ${renderAccordionSection({
             id: 'tarifas',
             icon: 'fa-hand-holding-dollar',
             title: 'Tarifas Base de Mano de Obra ($0.00 MXN)',
@@ -1237,6 +1285,9 @@ export async function renderConfiguracionView(container, session = {}) {
     const cloudFolderInput = container.querySelector('#cfg-cloud-folder');
     const cloudEnabledInput = container.querySelector('#cfg-cloud-enabled');
 
+    const facebookInput = container.querySelector('#cfg-social-facebook');
+    const tiktokInput = container.querySelector('#cfg-social-tiktok');
+
     const updatedEmployeeThemes = { ...(current.theme.employeeThemes || {}) };
     container.querySelectorAll('[data-emp-theme-select]').forEach((sel) => {
       const empId = sel.getAttribute('data-emp-theme-select');
@@ -1271,6 +1322,10 @@ export async function renderConfiguracionView(container, session = {}) {
         telefono: String(container.querySelector('#cfg-ws-phone')?.value ?? '').trim(),
         direccion: String(container.querySelector('#cfg-ws-address')?.value ?? '').trim(),
         pieTicket: String(container.querySelector('#cfg-ws-footer')?.value ?? '').trim()
+      },
+      social: {
+        facebook: facebookInput ? String(facebookInput.value || '').trim() : current.social.facebook,
+        tiktok: tiktokInput ? String(tiktokInput.value || '').trim() : current.social.tiktok
       },
       theme: {
         ...current.theme,
@@ -1353,7 +1408,7 @@ export async function renderConfiguracionView(container, session = {}) {
     });
 
     container.querySelector('#cfg-btn-expand-all')?.addEventListener('click', () => {
-      ['nube', 'temas', 'tiendas', 'taller', 'tarifas', 'garantias', 'whatsapp'].forEach((id) =>
+      ['nube', 'temas', 'tiendas', 'taller', 'redes', 'tarifas', 'garantias', 'whatsapp'].forEach((id) =>
         uiState.openSections.add(id)
       );
       paint();

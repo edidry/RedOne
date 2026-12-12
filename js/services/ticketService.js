@@ -1,6 +1,6 @@
 /**
  * ============================================================================
- * REDONE V5.1 — SERVICIO DE VISTA PREVIA E IMPRESIÓN DE TICKETS TÉRMICOS
+ * REDONE V5.2 — SERVICIO DE VISTA PREVIA E IMPRESIÓN DE TICKETS TÉRMICOS
  * Archivo: js/services/ticketService.js
  * ============================================================================
  */
@@ -12,8 +12,8 @@ import { renderQRCodeInto } from './qrService.js';
 const PRINT_STYLE_ID = 'redone-thermal-print-style-v5';
 const PRINT_PAGE_STYLE_ID = 'redone-thermal-page-size';
 
-const DEFAULT_TEAR_FEED_MM = 16;
-const DEFAULT_QR_TEAR_FEED_MM = 22;
+const DEFAULT_TEAR_FEED_MM = 14;
+const DEFAULT_QR_TEAR_FEED_MM = 20;
 
 function waitForRender(area) {
   if (!area) return Promise.resolve();
@@ -67,22 +67,25 @@ function ensureThermalPrintStyles() {
       background: #FFFFFF;
       color: #000000;
       font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+      font-weight: 600;
       margin: 0 auto;
       box-sizing: border-box;
       overflow-wrap: anywhere;
       word-break: break-word;
     }
     .thermal-ticket-sheet.thermal-58mm {
-      width: 42mm;
-      max-width: 42mm;
-      padding: 1mm 1mm 3.5mm 1mm;
-      font-size: 9px;
+      width: 46mm;
+      max-width: 46mm;
+      padding: 1mm 1mm 3mm 1mm;
+      font-size: 11.5px;
+      line-height: 1.3;
     }
     .thermal-ticket-sheet.thermal-80mm {
-      width: 72mm;
-      max-width: 72mm;
+      width: 74mm;
+      max-width: 74mm;
       padding: 1.5mm 2mm 4mm 2mm;
-      font-size: 10.5px;
+      font-size: 13.5px;
+      line-height: 1.32;
     }
     .thermal-ticket-sheet .ticket-logo-wrap {
       display: flex;
@@ -91,7 +94,7 @@ function ensureThermalPrintStyles() {
       margin-bottom: 3px;
     }
     .thermal-ticket-sheet .ticket-logo-img {
-      max-height: 28px;
+      max-height: 36px;
       max-width: 100%;
       width: auto;
       height: auto;
@@ -104,7 +107,7 @@ function ensureThermalPrintStyles() {
     }
     .thermal-kv-table td {
       vertical-align: top;
-      padding: 1px 0;
+      padding: 1.5px 0;
     }
     .thermal-kv-val {
       text-align: right;
@@ -183,15 +186,18 @@ function ensureThermalPrintStyles() {
 
       #thermal-print-area.thermal-58mm {
         position: static !important;
-        width: 42mm !important;
-        max-width: 42mm !important;
+        width: 46mm !important;
+        max-width: 46mm !important;
         height: auto !important;
         min-height: 0 !important;
         max-height: none !important;
         margin: 0 auto !important;
-        padding: 1mm 0.5mm 4mm 0.5mm !important;
+        padding: 0.5mm 0.5mm 3mm 0.5mm !important;
         background: #FFFFFF !important;
         color: #000000 !important;
+        font-size: 11.5px !important;
+        line-height: 1.3 !important;
+        font-weight: 600 !important;
         box-sizing: border-box !important;
         box-shadow: none !important;
         border: none !important;
@@ -203,15 +209,18 @@ function ensureThermalPrintStyles() {
 
       #thermal-print-area.thermal-80mm {
         position: static !important;
-        width: 72mm !important;
-        max-width: 72mm !important;
+        width: 74mm !important;
+        max-width: 74mm !important;
         height: auto !important;
         min-height: 0 !important;
         max-height: none !important;
         margin: 0 auto !important;
-        padding: 1.5mm 1mm 4.5mm 1mm !important;
+        padding: 1mm 1mm 4mm 1mm !important;
         background: #FFFFFF !important;
         color: #000000 !important;
+        font-size: 13.5px !important;
+        line-height: 1.32 !important;
+        font-weight: 600 !important;
         box-sizing: border-box !important;
         box-shadow: none !important;
         border: none !important;
@@ -219,6 +228,10 @@ function ensureThermalPrintStyles() {
         break-inside: avoid !important;
         page-break-inside: avoid !important;
         transform: none !important;
+      }
+
+      #thermal-print-area .ticket-logo-img {
+        filter: grayscale(100%) contrast(220%) !important;
       }
 
       #thermal-print-area * {
@@ -230,18 +243,14 @@ function ensureThermalPrintStyles() {
   document.head.appendChild(styleEl);
 }
 
-function buildTopBlankLinesHtml(linesCount = 3) {
-  const safeCount = Math.max(0, Number(linesCount) || 0);
-  if (safeCount === 0) return '';
-  const rows = Array.from({ length: safeCount }, () => '<div>&#160;</div>').join('');
-  return `<div aria-hidden="true" style="text-align:center;font-size:9px;line-height:1.2;color:#000;">${rows}</div>`;
-}
-
-function buildFeedTailHtml(blankLinesCount = 4) {
+/**
+ * 5 líneas en blanco al final + línea 6 con 20 puntos centrados
+ */
+function buildFeedTailHtml(blankLinesCount = 5) {
   const safeCount = Math.max(0, Number(blankLinesCount) || 0);
   const rows = Array.from({ length: safeCount }, () => '<div>&#160;</div>').join('');
   return `
-    <div aria-hidden="true" style="text-align:center;font-size:9px;line-height:1.2;color:#000;">
+    <div aria-hidden="true" style="text-align:center;font-size:1em;line-height:1.25;color:#000;">
       ${rows}
       <div>....................</div>
     </div>
@@ -274,7 +283,7 @@ function buildCompactHeaderHtml(cfg, titleLabel, folio) {
   const telefono = cfg.workshop?.telefono || '';
 
   return `
-    <div style="text-align:center;border-bottom:1px dashed #000;padding-bottom:3px;margin-bottom:3px;">
+    <div style="text-align:center;border-bottom:1px dashed #000;padding-bottom:4px;margin-bottom:4px;">
       <div class="ticket-logo-wrap" style="margin-bottom:2px;">
         <img
           src="assets/logo-light.png"
@@ -282,12 +291,12 @@ function buildCompactHeaderHtml(cfg, titleLabel, folio) {
           class="ticket-logo-img"
           onerror="this.style.display='none';var fb=this.nextElementSibling;if(fb)fb.style.display='block';"
         />
-        <div style="display:none;font-size:13px;font-weight:900;letter-spacing:0.03em;color:#000;">
+        <div style="display:none;font-size:1.25em;font-weight:900;letter-spacing:0.03em;color:#000;">
           ${escapeHtml(workshopName)}
         </div>
       </div>
-      ${telefono ? `<div style="font-size:8px;color:#000;">Tel / WA: ${escapeHtml(telefono)}</div>` : ''}
-      <div style="margin-top:2px;font-size:8.5px;font-weight:900;">
+      ${telefono ? `<div style="font-size:0.85em;color:#000;">Tel / WA: ${escapeHtml(telefono)}</div>` : ''}
+      <div style="margin-top:2px;font-size:0.95em;font-weight:900;">
         ${escapeHtml(titleLabel)}${folio ? ` · ${escapeHtml(folio)}` : ''}
       </div>
     </div>
@@ -309,17 +318,16 @@ function buildOrderTicketBody(order, cfg) {
   const isPaidFull = restoPorPagar <= 0 && total > 0;
 
   return `
-    ${buildTopBlankLinesHtml(3)}
     ${buildCompactHeaderHtml(cfg, 'TICKET CLIENTE', order.folio)}
 
-    <div style="font-size:9px;line-height:1.25;border-bottom:1px dashed #000;padding-bottom:3px;margin-bottom:3px;">
+    <div style="font-size:1em;line-height:1.3;border-bottom:1px dashed #000;padding-bottom:4px;margin-bottom:4px;">
       <div><strong>Fecha:</strong> ${escapeHtml(formatDateTimeMX(order.createdAt))}</div>
       <div><strong>Cliente:</strong> ${escapeHtml(order.clienteNombre || 'Cliente')}</div>
       <div><strong>Equipo:</strong> ${escapeHtml(order.equipoCompleto || 'Equipo')}</div>
       <div><strong>Servicio:</strong> ${escapeHtml(order.servicioSolicitado || 'Reparación')}</div>
     </div>
 
-    <div style="font-size:9px;line-height:1.3;border-bottom:1px dashed #000;padding-bottom:3px;margin-bottom:3px;">
+    <div style="font-size:1.05em;line-height:1.35;border-bottom:1px dashed #000;padding-bottom:4px;margin-bottom:4px;">
       <table class="thermal-kv-table">
         ${
           hasAdvance
@@ -335,13 +343,13 @@ function buildOrderTicketBody(order, cfg) {
           <td><strong>Resto por pagar:</strong></td>
           <td class="thermal-kv-val">
             <strong>${escapeHtml(formatMXN(restoPorPagar))}</strong>
-            ${isPaidFull ? '<br><span style="font-size:8px;">(Pagado)</span>' : ''}
+            ${isPaidFull ? '<br><span style="font-size:0.88em;">(Pagado)</span>' : ''}
           </td>
         </tr>
       </table>
     </div>
 
-    <div style="text-align:center;font-size:8px;line-height:1.2;">
+    <div style="text-align:center;font-size:0.88em;line-height:1.25;">
       <div>Garantía: ${escapeHtml(order.garantiaTexto || '30 días')}</div>
       <div>Presenta este ticket al recoger</div>
     </div>
@@ -351,12 +359,11 @@ function buildOrderTicketBody(order, cfg) {
 function buildQrStickerBody(order, cfg) {
   const workshopName = cfg.workshop?.nombre || 'RedOne';
   return `
-    ${buildTopBlankLinesHtml(3)}
-    <div style="text-align:center;padding:1px 0;">
-      <div style="font-size:8.5px;font-weight:900;color:#000;">
+    <div style="text-align:center;padding:2px 0;">
+      <div style="font-size:1em;font-weight:900;color:#000;">
         ${escapeHtml(workshopName)} · ${escapeHtml(order.folio || '')}
       </div>
-      <div style="font-size:8px;color:#000;margin-bottom:2px;">
+      <div style="font-size:0.9em;color:#000;margin-bottom:4px;">
         ${escapeHtml(order.equipoCompleto || 'Equipo')}
       </div>
       <div id="ticket-qr-mount" style="display:inline-block;"></div>
@@ -369,7 +376,7 @@ function buildSaleTicketBody(sale, cfg) {
   const rowsHtml = items
     .map(
       (it) => `
-      <div style="border-bottom:1px dotted #999;padding:2px 0;font-size:8.5px;">
+      <div style="border-bottom:1px dotted #999;padding:2.5px 0;font-size:0.95em;">
         <div style="font-weight:700;">${escapeHtml(it.nombre)}</div>
         <table class="thermal-kv-table">
           <tr>
@@ -383,19 +390,18 @@ function buildSaleTicketBody(sale, cfg) {
     .join('');
 
   return `
-    ${buildTopBlankLinesHtml(3)}
     ${buildCompactHeaderHtml(cfg, 'NOTA DE VENTA', sale.folio)}
-    <div style="font-size:8.5px;line-height:1.25;border-bottom:1px dashed #000;padding-bottom:3px;margin-bottom:3px;">
+    <div style="font-size:0.95em;line-height:1.3;border-bottom:1px dashed #000;padding-bottom:3px;margin-bottom:4px;">
       <div><strong>Fecha:</strong> ${escapeHtml(formatDateTimeMX(sale.fecha || sale.createdAt))}</div>
       <div><strong>Cliente:</strong> ${escapeHtml(sale.clienteNombre || 'Público General')}</div>
     </div>
-    <div style="margin-bottom:3px;">${rowsHtml}</div>
-    <div style="font-size:9px;border-top:1px solid #000;padding-top:3px;">
+    <div style="margin-bottom:4px;">${rowsHtml}</div>
+    <div style="font-size:1.05em;border-top:1px solid #000;padding-top:3px;">
       <table class="thermal-kv-table">
         <tr>
           <td><strong>Resto por pagar:</strong></td>
           <td class="thermal-kv-val">
-            <strong>${escapeHtml(formatMXN(0))}</strong><br><span style="font-size:8px;">(Pagado)</span>
+            <strong>${escapeHtml(formatMXN(0))}</strong><br><span style="font-size:0.88em;">(Pagado)</span>
           </td>
         </tr>
         <tr>
@@ -409,15 +415,14 @@ function buildSaleTicketBody(sale, cfg) {
 
 function buildQuoteTicketBody(quote, cfg) {
   return `
-    ${buildTopBlankLinesHtml(3)}
     ${buildCompactHeaderHtml(cfg, 'COTIZACIÓN', quote.folio)}
-    <div style="font-size:8.5px;line-height:1.25;border-bottom:1px dashed #000;padding-bottom:3px;margin-bottom:3px;">
+    <div style="font-size:0.95em;line-height:1.3;border-bottom:1px dashed #000;padding-bottom:3px;margin-bottom:4px;">
       <div><strong>Fecha:</strong> ${escapeHtml(formatDateTimeMX(quote.createdAt))}</div>
       <div><strong>Cliente:</strong> ${escapeHtml(quote.clienteNombre || 'Cliente')}</div>
       <div><strong>Equipo:</strong> ${escapeHtml(quote.equipo || '')}</div>
       <div><strong>Servicio:</strong> ${escapeHtml(quote.servicio || 'Reparación')}</div>
     </div>
-    <div style="font-size:9px;line-height:1.3;">
+    <div style="font-size:1.05em;line-height:1.35;">
       <table class="thermal-kv-table">
         ${
           Number(quote.totalIncell) > 0
@@ -469,7 +474,7 @@ export function openThermalTicketModal(type, data) {
     modalTitle = `Cotización · ${data.folio || ''}`;
   }
 
-  innerTicketHtml += buildFeedTailHtml(4);
+  innerTicketHtml += buildFeedTailHtml(5);
 
   root.innerHTML = `
     <div
@@ -516,7 +521,7 @@ export function openThermalTicketModal(type, data) {
 
   const printArea = root.querySelector('#thermal-print-area');
   const qrMount = root.querySelector('#ticket-qr-mount');
-  const getQrSize = (w) => (w === '80mm' ? 112 : 84);
+  const getQrSize = (w) => (w === '80mm' ? 120 : 92);
 
   if (qrMount && qrPayload) {
     renderQRCodeInto(qrMount, qrPayload, getQrSize(widthMode));

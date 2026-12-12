@@ -1,6 +1,6 @@
 /**
  * ============================================================================
- * REDONE V5.0 — SERVICIO DE VISTA PREVIA E IMPRESIÓN DE TICKETS TÉRMICOS
+ * REDONE V5.1 — SERVICIO DE VISTA PREVIA E IMPRESIÓN DE TICKETS TÉRMICOS
  * Archivo: js/services/ticketService.js
  * ============================================================================
  * - Ticket de orden para cliente compacto sin QR (ahorro de papel térmico):
@@ -9,7 +9,8 @@
  * - Modo QR_STICKER ("Imprimir QR") para imprimir únicamente el QR y folio
  *   para pegar en la parte trasera del equipo.
  * - Soporta anchos térmicos de 58mm y 80mm configurables en RedOne.
- * - Imprime en UNA sola página (1/1) sin hojas en blanco ni duplicados.
+ * - Imprime en UNA sola página (1/1) sin hojas en blanco ni cortes:
+ *   el alto de la página se mide y se define justo antes de imprimir.
  * - Moneda estricta: Pesos Mexicanos ($0.00 MXN).
  */
 
@@ -18,6 +19,57 @@ import { formatMXN } from './orderService.js';
 import { renderQRCodeInto } from './qrService.js';
 
 const PRINT_STYLE_ID = 'redone-thermal-print-style-v5';
+const PRINT_PAGE_STYLE_ID = 'redone-thermal-page-size';
+
+/* ----------------------------------------------------------------------------
+ * Utilidades de impresión (alto de página dinámico)
+ * -------------------------------------------------------------------------- */
+
+/**
+ * Espera a que las imágenes (logo) y el QR terminen de dibujarse
+ * antes de medir el alto del ticket.
+ */
+function waitForRender(area) {
+  if (!area) return Promise.resolve();
+  const imgs = Array.from(area.querySelectorAll('img'));
+  return Promise.all(
+    imgs.map((img) =>
+      img.complete
+        ? Promise.resolve()
+        : new Promise((res) => {
+            img.onload = img.onerror = res;
+          })
+    )
+  )
+    .then(() => new Promise((res) => setTimeout(res, 120)))
+    .then(() => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res))));
+}
+
+/**
+ * Mide el alto real del ticket y le dice a la impresora el tamaño exacto
+ * de la página (ancho del rollo x alto del contenido).
+ */
+function applyPageSize(area, widthMode) {
+  if (!area || typeof document === 'undefined') return;
+  let el = document.getElementById(PRINT_PAGE_STYLE_ID);
+  if (!el) {
+    el = document.createElement('style');
+    el.id = PRINT_PAGE_STYLE_ID;
+    document.head.appendChild(el);
+  }
+  const paperW = widthMode === '80mm' ? 80 : 58;
+  const heightMm = Math.ceil((area.scrollHeight * 25.4) / 96) + 6;
+  el.textContent = `@page { size: ${paperW}mm ${heightMm}mm; margin: 0; }`;
+}
+
+function removePageSize() {
+  if (typeof document === 'undefined') return;
+  document.getElementById(PRINT_PAGE_STYLE_ID)?.remove();
+}
+
+/* ----------------------------------------------------------------------------
+ * Estilos
+ * -------------------------------------------------------------------------- */
 
 function ensureThermalPrintStyles() {
   if (typeof document === 'undefined') return;
@@ -68,7 +120,7 @@ function ensureThermalPrintStyles() {
     }
     .thermal-kv-table {
       width: 100%;
-      table-layout: fixed;
+      table-layout: auto;
       border-collapse: collapse;
     }
     .thermal-kv-table td {
@@ -79,6 +131,18 @@ function ensureThermalPrintStyles() {
       text-align: right;
       white-space: nowrap;
       padding-left: 4px;
+    }
+    #ticket-qr-mount {
+      line-height: 0;
+    }
+    #ticket-qr-mount img,
+    #ticket-qr-mount canvas,
+    #ticket-qr-mount svg {
+      display: block;
+      margin: 0 auto;
+      max-width: 100%;
+      height: auto;
+      image-rendering: pixelated;
     }
 
     @media print {
@@ -197,13 +261,14 @@ function escapeHtml(str) {
 
 function formatDateTimeMX(isoString) {
   const dateObj = isoString ? new Date(isoString) : new Date();
-  if (Number.isNaN(dateObj.getTime())) return new Date().toLocaleString('es-MX');
+  if (Number.isNaN(dateObj.getTime())) return new Date().toLocaleString('es-MX', { hour12: false });
   return dateObj.toLocaleString('es-MX', {
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
     hour: '2-digit',
-    minute: '2-digit'
+    minute: '2-digit',
+    hour12: false
   });
 }
 
@@ -232,11 +297,11 @@ function buildCompactHeaderHtml(cfg, titleLabel, folio) {
   `;
 }
 
-/**
- * Ticket compacto para cliente (sin QR y sin mano de obra interna):
+/* ----------------------------------------------------------------------------
+ * TICKET 1: CLIENTE (sin QR y sin mano de obra interna)
  * Fecha, a nombre de quién, equipo, qué se le va a hacer,
  * anticipo (si hay) y resto por pagar.
- */
+ * -------------------------------------------------------------------------- */
 function buildOrderTicketBody(order, cfg) {
   const costoRef = Math.max(0, Number(order.costoRefaccion) || 0);
   const manoObra = Math.max(0, Number(order.manoObra) || 0);
@@ -276,7 +341,8 @@ function buildOrderTicketBody(order, cfg) {
         <tr>
           <td><strong>Resto por pagar:</strong></td>
           <td class="thermal-kv-val">
-            <strong>${escapeHtml(formatMXN(restoPorPagar))}${isPaidFull ? ' (Pagado)' : ''}</strong>
+            <strong>${escapeHtml(formatMXN(restoPorPagar))}</strong>
+            ${isPaidFull ? '<br><span style="font-size:8px;">(Pagado)</span>' : ''}
           </td>
         </tr>
       </table>
@@ -289,9 +355,9 @@ function buildOrderTicketBody(order, cfg) {
   `;
 }
 
-/**
- * Etiqueta mínima solo con QR para pegar en la parte trasera del equipo
- */
+/* ----------------------------------------------------------------------------
+ * TICKET 2: ETIQUETA QR (solo QR y folio, para pegar en el equipo)
+ * -------------------------------------------------------------------------- */
 function buildQrStickerBody(order, cfg) {
   const workshopName = cfg.workshop?.nombre || 'RedOne';
   return `
@@ -336,7 +402,9 @@ function buildSaleTicketBody(sale, cfg) {
       <table class="thermal-kv-table">
         <tr>
           <td><strong>Resto por pagar:</strong></td>
-          <td class="thermal-kv-val"><strong>${escapeHtml(formatMXN(0))} (Pagado)</strong></td>
+          <td class="thermal-kv-val">
+            <strong>${escapeHtml(formatMXN(0))}</strong><br><span style="font-size:8px;">(Pagado)</span>
+          </td>
         </tr>
         <tr>
           <td>Total pagado:</td>
@@ -479,6 +547,7 @@ export function openThermalTicketModal(type, data) {
   };
 
   const closeModal = () => {
+    removePageSize();
     root.innerHTML = '';
   };
 
@@ -490,7 +559,9 @@ export function openThermalTicketModal(type, data) {
     if (e.target.id === 'ticket-modal-backdrop') closeModal();
   });
 
-  root.querySelector('#btn-ticket-print-now')?.addEventListener('click', () => {
+  root.querySelector('#btn-ticket-print-now')?.addEventListener('click', async () => {
+    await waitForRender(printArea);
+    applyPageSize(printArea, widthMode);
     window.print();
   });
 }

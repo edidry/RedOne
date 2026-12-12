@@ -1,16 +1,63 @@
 /**
  * ============================================================================
- * REDONE V5.0 — SERVICIO GENERADOR Y LECTOR DE CÓDIGOS QR (OFFLINE-SAFE)
+ * REDONE V5.1 — SERVICIO GENERADOR Y LECTOR DE CÓDIGOS QR (OFFLINE-SAFE)
  * Archivo: js/services/qrService.js
  * ============================================================================
  * - Renderiza el código QR dentro de cualquier contenedor DOM para tickets
  *   térmicos de 58mm / 80mm.
- * - Incluye respaldo SVG determinístico automático si window.QRCode aún no
- *   cargó en modo offline.
+ * - El QR se dibuja como SVG vectorial con módulos de tamaño entero y zona
+ *   blanca alrededor: sale nítido en impresora térmica y se escanea mejor
+ *   (antes se dibujaba como imagen en píxeles y se veía borroso/entrecortado).
+ * - Incluye respaldo automático (imagen de la librería, y como último recurso
+ *   un recuadro con el folio) si window.QRCode no cargó en modo offline.
  * - Lee/decodifica códigos QR desde cámara en vivo (BarcodeDetector), desde
  *   una foto/imagen o mediante ingreso manual de folio/texto, e interpreta
  *   formatos como REDONE|ORDEN|FOLIO|EQUIPO o folios directos (ORD-0001, etc.).
  */
+
+/**
+ * Construye un SVG vectorial a partir de la matriz del QR generado por la
+ * librería. Devuelve null si la librería no expone la matriz.
+ * @param {object} qrInstance instancia de window.QRCode
+ * @param {number} sizePx tamaño deseado en px (se ajusta a múltiplo entero)
+ * @returns {string|null}
+ */
+function buildCrispQrSvg(qrInstance, sizePx) {
+  // _oQRCode es la matriz interna de qrcodejs; se valida por si cambia la librería
+  const model = qrInstance && qrInstance._oQRCode;
+  if (!model || typeof model.getModuleCount !== 'function' || typeof model.isDark !== 'function') {
+    return null;
+  }
+
+  const count = model.getModuleCount();
+  if (!count || count < 1) return null;
+
+  const quiet = 3; // zona blanca (en módulos) alrededor del QR
+  const total = count + quiet * 2;
+  const pxPerModule = Math.max(3, Math.round(sizePx / total));
+  const finalPx = pxPerModule * total;
+
+  let path = '';
+  for (let r = 0; r < count; r += 1) {
+    for (let c = 0; c < count; c += 1) {
+      if (model.isDark(r, c)) {
+        path += `M${c + quiet} ${r + quiet}h1v1h-1z`;
+      }
+    }
+  }
+
+  return `
+    <svg xmlns="http://www.w3.org/2000/svg"
+         width="${finalPx}" height="${finalPx}"
+         viewBox="0 0 ${total} ${total}"
+         shape-rendering="crispEdges"
+         role="img" aria-label="Código QR"
+         style="display:block;margin:0 auto;max-width:100%;height:auto;background:#FFFFFF;">
+      <rect width="${total}" height="${total}" fill="#FFFFFF"/>
+      <path d="${path}" fill="#000000"/>
+    </svg>
+  `;
+}
 
 /**
  * Renderiza un código QR dentro del elemento indicado
@@ -22,9 +69,35 @@ export function renderQRCodeInto(targetElement, payloadText, sizePx = 112) {
   if (!targetElement) return;
   const cleanPayload = String(payloadText || 'REDONE').trim();
   targetElement.innerHTML = '';
+  targetElement.style.lineHeight = '0';
 
   if (typeof window !== 'undefined' && typeof window.QRCode === 'function') {
+    const correctLevel = window.QRCode.CorrectLevel ? window.QRCode.CorrectLevel.M : 0;
+
+    // 1) Preferido: SVG vectorial nítido (módulos enteros + zona blanca)
     try {
+      const tmp = document.createElement('div');
+      // eslint-disable-next-line new-cap
+      const tmpQr = new window.QRCode(tmp, {
+        text: cleanPayload,
+        width: 256,
+        height: 256,
+        colorDark: '#000000',
+        colorLight: '#FFFFFF',
+        correctLevel
+      });
+      const svgHtml = buildCrispQrSvg(tmpQr, sizePx);
+      if (svgHtml) {
+        targetElement.innerHTML = svgHtml;
+        return;
+      }
+    } catch (err) {
+      console.warn('[RedOne QR] No se pudo generar SVG vectorial, usando imagen:', err);
+    }
+
+    // 2) Respaldo: imagen generada por la librería (con ajustes para impresión)
+    try {
+      targetElement.innerHTML = '';
       // eslint-disable-next-line no-new
       new window.QRCode(targetElement, {
         text: cleanPayload,
@@ -32,19 +105,31 @@ export function renderQRCodeInto(targetElement, payloadText, sizePx = 112) {
         height: sizePx,
         colorDark: '#000000',
         colorLight: '#FFFFFF',
-        correctLevel: window.QRCode.CorrectLevel ? window.QRCode.CorrectLevel.M : 0
+        correctLevel
+      });
+      targetElement.style.padding = '6px';
+      targetElement.style.background = '#FFFFFF';
+      targetElement.querySelectorAll('img').forEach((img) => {
+        img.style.imageRendering = 'pixelated';
+        img.style.maxWidth = '100%';
+        img.style.height = 'auto';
       });
       return;
     } catch (err) {
       console.warn('[RedOne QR] Fallback SVG activado:', err);
     }
+  } else {
+    console.error(
+      '[RedOne QR] window.QRCode no está cargado. El respaldo NO es un QR escaneable; revisa que qrcode.min.js cargue.'
+    );
   }
 
-  // Respaldo determinístico offline en SVG si qrcode.min.js no está disponible
+  // Último respaldo offline: recuadro con el folio (NO es un QR real, no se puede escanear)
   const safeText = cleanPayload.replace(/[<>&"']/g, '');
+  targetElement.setAttribute('data-qr-fallback', 'true');
   targetElement.innerHTML = `
-    <div style="display:inline-flex;flex-direction:column;align-items:center;border:1.5px solid #000;padding:6px 10px;background:#fff;color:#000;">
-      <svg width="${sizePx}" height="34" viewBox="0 0 120 34" aria-label="Código ${safeText}">
+    <div style="display:inline-flex;flex-direction:column;align-items:center;border:1.5px solid #000;padding:6px 10px;background:#fff;color:#000;max-width:100%;box-sizing:border-box;line-height:1.2;">
+      <svg width="${sizePx}" height="34" viewBox="0 0 120 34" style="max-width:100%;" aria-label="Código ${safeText}">
         <rect x="2" y="2" width="4" height="30" fill="#000"/>
         <rect x="9" y="2" width="2" height="30" fill="#000"/>
         <rect x="14" y="2" width="6" height="30" fill="#000"/>
@@ -61,7 +146,7 @@ export function renderQRCodeInto(targetElement, payloadText, sizePx = 112) {
         <rect x="102" y="2" width="6" height="30" fill="#000"/>
         <rect x="112" y="2" width="4" height="30" fill="#000"/>
       </svg>
-      <span style="font-size:10px;font-weight:800;margin-top:3px;letter-spacing:0.08em;">${safeText}</span>
+      <span style="font-size:10px;font-weight:800;margin-top:3px;letter-spacing:0.08em;word-break:break-all;">${safeText}</span>
     </div>
   `;
 }
@@ -116,17 +201,25 @@ function hasBarcodeDetectorSupport() {
   return typeof window !== 'undefined' && typeof window.BarcodeDetector === 'function';
 }
 
+// Se crea una sola vez y se reutiliza (antes se creaba uno nuevo en cada cuadro de video)
+let cachedQrDetector;
+
 async function createQrDetector() {
-  if (!hasBarcodeDetectorSupport()) return null;
+  if (cachedQrDetector !== undefined) return cachedQrDetector;
+  if (!hasBarcodeDetectorSupport()) {
+    cachedQrDetector = null;
+    return null;
+  }
   try {
-    return new window.BarcodeDetector({ formats: ['qr_code'] });
+    cachedQrDetector = new window.BarcodeDetector({ formats: ['qr_code'] });
   } catch (_) {
     try {
-      return new window.BarcodeDetector();
+      cachedQrDetector = new window.BarcodeDetector();
     } catch (__) {
-      return null;
+      cachedQrDetector = null;
     }
   }
+  return cachedQrDetector;
 }
 
 /**
@@ -207,6 +300,7 @@ export function openQrScannerModal(options = {}) {
   let stream = null;
   let rafId = null;
   let closed = false;
+  let lastScanTs = 0;
 
   const stopCamera = () => {
     closed = true;
@@ -314,11 +408,19 @@ export function openQrScannerModal(options = {}) {
     }
   };
 
-  const scanLoop = async () => {
+  const scanLoop = async (ts) => {
     if (closed || !videoEl || videoEl.readyState < 2) {
       if (!closed) rafId = requestAnimationFrame(scanLoop);
       return;
     }
+    // Analiza como máximo ~8 veces por segundo para no saturar el teléfono
+    const now = typeof ts === 'number' ? ts : performance.now();
+    if (now - lastScanTs < 120) {
+      rafId = requestAnimationFrame(scanLoop);
+      return;
+    }
+    lastScanTs = now;
+
     const found = await detectQrFromElement(videoEl);
     if (found) {
       emitCode(found);

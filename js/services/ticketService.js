@@ -8,8 +8,8 @@
  *   No expone mano de obra interna ni costos internos del taller.
  * - Modo QR_STICKER ("Imprimir QR") para imprimir únicamente el QR y folio
  *   para pegar en la parte trasera del equipo.
- * - 2 renglones en blanco al inicio y 2 renglones en blanco + 15 puntos
- *   centrados al final.
+ * - 2 renglones en blanco al inicio y 5 renglones en blanco al final
+ *   (sin puntos suspensivos).
  * - Soporta anchos térmicos de 58mm y 80mm configurables en RedOne.
  * - Imprime en UNA sola página (1/1) sin hojas en blanco ni duplicados.
  * - Moneda estricta: Pesos Mexicanos ($0.00 MXN).
@@ -192,15 +192,17 @@ function ensureThermalPrintStyles() {
 }
 
 function buildTopBlankLinesHtml(linesCount = 2) {
-  const safeCount = Math.max(1, Number(linesCount) || 1);
+  const safeCount = Math.max(0, Number(linesCount) || 0);
+  if (safeCount === 0) return '';
   const rows = Array.from({ length: safeCount }, () => '<div>&#160;</div>').join('');
   return `<div class="thermal-tail-feed" aria-hidden="true">${rows}</div>`;
 }
 
-function buildBlankLinesTailHtml(linesCount = 2) {
-  const safeCount = Math.max(1, Number(linesCount) || 1);
+function buildBlankLinesTailHtml(linesCount = 5) {
+  const safeCount = Math.max(0, Number(linesCount) || 0);
+  if (safeCount === 0) return '';
   const rows = Array.from({ length: safeCount }, () => '<div>&#160;</div>').join('');
-  return `<div class="thermal-tail-feed" aria-hidden="true">${rows}<div>...............</div></div>`;
+  return `<div class="thermal-tail-feed" aria-hidden="true">${rows}</div>`;
 }
 
 function escapeHtml(str) {
@@ -303,7 +305,7 @@ function buildOrderTicketBody(order, cfg) {
       <div>Garantía: ${escapeHtml(order.garantiaTexto || '30 días')}</div>
       <div>Presenta este ticket al recoger</div>
     </div>
-    ${buildBlankLinesTailHtml(2)}
+    ${buildBlankLinesTailHtml(5)}
   `;
 }
 
@@ -323,7 +325,7 @@ function buildQrStickerBody(order, cfg) {
       </div>
       <div id="ticket-qr-mount" style="display:inline-block;"></div>
     </div>
-    ${buildBlankLinesTailHtml(2)}
+    ${buildBlankLinesTailHtml(5)}
   `;
 }
 
@@ -365,7 +367,7 @@ function buildSaleTicketBody(sale, cfg) {
         </tr>
       </table>
     </div>
-    ${buildBlankLinesTailHtml(2)}
+    ${buildBlankLinesTailHtml(5)}
   `;
 }
 
@@ -398,7 +400,7 @@ function buildQuoteTicketBody(quote, cfg) {
         }
       </table>
     </div>
-    ${buildBlankLinesTailHtml(2)}
+    ${buildBlankLinesTailHtml(5)}
   `;
 }
 

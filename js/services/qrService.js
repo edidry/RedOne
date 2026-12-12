@@ -1,233 +1,246 @@
 /**
  * ============================================================================
- * REDONE V5.1 — SERVICIO GENERADOR Y LECTOR DE CÓDIGOS QR (OFFLINE-SAFE)
- * Archivo: js/services/qrService.js
+ * REDONE V5.1 — SERVICIO DE VISTA PREVIA E IMPRESIÓN DE TICKETS TÉRMICOS
+ * Archivo: js/services/ticketService.js
  * ============================================================================
+ * - Ticket de orden para cliente compacto sin QR (ahorro de papel térmico):
+ *   fecha, cliente, equipo, servicio, anticipo (si aplica) y resto por pagar.
+ *   No expone mano de obra interna ni costos internos del taller.
+ * - Modo QR_STICKER ("Imprimir QR") para imprimir únicamente el QR y folio
+ *   para pegar en la parte trasera del equipo.
+ * - Cola final: 2 renglones en blanco + 15 puntos centrados en el 3er renglón.
+ * - Soporta anchos térmicos de 58mm y 80mm configurables en RedOne.
+ * - Imprime en UNA sola página (1/1) sin hojas en blanco ni cortes:
+ *   el alto de la página se mide y se define justo antes de imprimir.
+ * - Moneda estricta: Pesos Mexicanos ($0.00 MXN).
  */
 
-function buildCrispQrSvg(qrInstance, sizePx) {
-  const model = qrInstance && qrInstance._oQRCode;
-  if (!model || typeof model.getModuleCount !== 'function' || typeof model.isDark !== 'function') {
-    return null;
+import { storageAdapter } from './storageAdapter.js';
+import { formatMXN } from './orderService.js';
+import { renderQRCodeInto } from './qrService.js';
+
+const PRINT_STYLE_ID = 'redone-thermal-print-style-v5';
+const PRINT_PAGE_STYLE_ID = 'redone-thermal-page-size';
+
+const DEFAULT_TEAR_FEED_MM = 16;
+const DEFAULT_QR_TEAR_FEED_MM = 22;
+
+function waitForRender(area) {
+  if (!area) return Promise.resolve();
+  const imgs = Array.from(area.querySelectorAll('img'));
+  return Promise.all(
+    imgs.map((img) =>
+      img.complete
+        ? Promise.resolve()
+        : new Promise((res) => {
+            img.onload = img.onerror = res;
+          })
+    )
+  )
+    .then(() => new Promise((res) => setTimeout(res, 120)))
+    .then(() => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res))));
+}
+
+function applyPageSize(area, widthMode, feedMm) {
+  if (!area || typeof document === 'undefined') return;
+  let el = document.getElementById(PRINT_PAGE_STYLE_ID);
+  if (!el) {
+    el = document.createElement('style');
+    el.id = PRINT_PAGE_STYLE_ID;
+    document.head.appendChild(el);
   }
+  const paperW = widthMode === '80mm' ? 80 : 58;
+  const extraFeed = Number(feedMm) > 0 ? Number(feedMm) : DEFAULT_TEAR_FEED_MM;
+  const heightMm = Math.ceil((area.scrollHeight * 25.4) / 96) + extraFeed;
+  el.textContent = `@page { size: ${paperW}mm ${heightMm}mm; margin: 0; }`;
+}
 
-  const count = model.getModuleCount();
-  if (!count || count < 1) return null;
+function removePageSize() {
+  if (typeof document === 'undefined') return;
+  document.getElementById(PRINT_PAGE_STYLE_ID)?.remove();
+}
 
-  const quiet = 3;
-  const total = count + quiet * 2;
-  const pxPerModule = Math.max(3, Math.round(sizePx / total));
-  const finalPx = pxPerModule * total;
+function ensureThermalPrintStyles() {
+  if (typeof document === 'undefined') return;
+  ['redone-thermal-print-style-v2', 'redone-thermal-print-style-v3', 'redone-thermal-print-style-v4'].forEach(
+    (oldId) => {
+      const oldEl = document.getElementById(oldId);
+      if (oldEl) oldEl.remove();
+    }
+  );
+  if (document.getElementById(PRINT_STYLE_ID)) return;
 
-  let path = '';
-  for (let r = 0; r < count; r += 1) {
-    for (let c = 0; c < count; c += 1) {
-      if (model.isDark(r, c)) {
-        path += `M${c + quiet} ${r + quiet}h1v1h-1z`;
+  const styleEl = document.createElement('style');
+  styleEl.id = PRINT_STYLE_ID;
+  styleEl.textContent = `
+    .thermal-ticket-sheet {
+      background: #FFFFFF;
+      color: #000000;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+      margin: 0 auto;
+      box-sizing: border-box;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+    .thermal-ticket-sheet.thermal-58mm {
+      width: 42mm;
+      max-width: 42mm;
+      padding: 1mm 1mm 3.5mm 1mm;
+      font-size: 9px;
+    }
+    .thermal-ticket-sheet.thermal-80mm {
+      width: 72mm;
+      max-width: 72mm;
+      padding: 1.5mm 2mm 4mm 2mm;
+      font-size: 10.5px;
+    }
+    .thermal-ticket-sheet .ticket-logo-wrap {
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      margin-bottom: 3px;
+    }
+    .thermal-ticket-sheet .ticket-logo-img {
+      max-height: 28px;
+      max-width: 100%;
+      width: auto;
+      height: auto;
+      object-fit: contain;
+    }
+    .thermal-kv-table {
+      width: 100%;
+      table-layout: auto;
+      border-collapse: collapse;
+    }
+    .thermal-kv-table td {
+      vertical-align: top;
+      padding: 1px 0;
+    }
+    .thermal-kv-val {
+      text-align: right;
+      white-space: nowrap;
+      padding-left: 4px;
+    }
+    #ticket-qr-mount {
+      line-height: 0;
+    }
+    #ticket-qr-mount img,
+    #ticket-qr-mount canvas,
+    #ticket-qr-mount svg {
+      display: block;
+      margin: 0 auto;
+      max-width: 100%;
+      height: auto;
+      image-rendering: pixelated;
+    }
+
+    @media print {
+      @page {
+        margin: 0;
+      }
+
+      html, body {
+        height: auto !important;
+        min-height: 0 !important;
+        max-height: none !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        background: #FFFFFF !important;
+        overflow: visible !important;
+      }
+
+      #app-shell,
+      #auth-gate-container,
+      #boot-loading-screen,
+      #toast-container,
+      #redone-fatal-overlay,
+      body > *:not(#ticket-modal-root) {
+        display: none !important;
+      }
+
+      #ticket-modal-root,
+      #ticket-modal-backdrop,
+      #ticket-modal-backdrop > div,
+      #ticket-preview-box {
+        position: static !important;
+        inset: auto !important;
+        width: auto !important;
+        max-width: none !important;
+        height: auto !important;
+        min-height: 0 !important;
+        max-height: none !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        border: none !important;
+        border-radius: 0 !important;
+        box-shadow: none !important;
+        background: #FFFFFF !important;
+        backdrop-filter: none !important;
+        overflow: visible !important;
+        display: block !important;
+        float: none !important;
+      }
+
+      #ticket-modal-header,
+      #ticket-modal-footer,
+      #btn-ticket-width-58,
+      #btn-ticket-width-80,
+      #btn-ticket-close,
+      #btn-ticket-close-footer,
+      #btn-ticket-print-now {
+        display: none !important;
+      }
+
+      #thermal-print-area.thermal-58mm {
+        position: static !important;
+        width: 42mm !important;
+        max-width: 42mm !important;
+        height: auto !important;
+        min-height: 0 !important;
+        max-height: none !important;
+        margin: 0 auto !important;
+        padding: 1mm 0.5mm 4mm 0.5mm !important;
+        background: #FFFFFF !important;
+        color: #000000 !important;
+        box-sizing: border-box !important;
+        box-shadow: none !important;
+        border: none !important;
+        overflow: visible !important;
+        break-inside: avoid !important;
+        page-break-inside: avoid !important;
+        transform: none !important;
+      }
+
+      #thermal-print-area.thermal-80mm {
+        position: static !important;
+        width: 72mm !important;
+        max-width: 72mm !important;
+        height: auto !important;
+        min-height: 0 !important;
+        max-height: none !important;
+        margin: 0 auto !important;
+        padding: 1.5mm 1mm 4.5mm 1mm !important;
+        background: #FFFFFF !important;
+        color: #000000 !important;
+        box-sizing: border-box !important;
+        box-shadow: none !important;
+        border: none !important;
+        overflow: visible !important;
+        break-inside: avoid !important;
+        page-break-inside: avoid !important;
+        transform: none !important;
+      }
+
+      #thermal-print-area * {
+        break-inside: avoid !important;
+        page-break-inside: avoid !important;
       }
     }
-  }
-
-  return `
-    <svg xmlns="http://www.w3.org/2000/svg"
-         width="${finalPx}" height="${finalPx}"
-         viewBox="0 0 ${total} ${total}"
-         shape-rendering="crispEdges"
-         role="img" aria-label="Código QR"
-         style="display:block;margin:0 auto;max-width:100%;height:auto;background:#FFFFFF;">
-      <rect width="${total}" height="${total}" fill="#FFFFFF"/>
-      <path d="${path}" fill="#000000"/>
-    </svg>
   `;
+  document.head.appendChild(styleEl);
 }
 
-export function renderQRCodeInto(targetElement, payloadText, sizePx = 112) {
-  if (!targetElement) return;
-  const cleanPayload = String(payloadText || 'REDONE').trim();
-  targetElement.innerHTML = '';
-  targetElement.style.lineHeight = '0';
-
-  if (typeof window !== 'undefined' && typeof window.QRCode === 'function') {
-    const correctLevel = window.QRCode.CorrectLevel ? window.QRCode.CorrectLevel.M : 0;
-
-    try {
-      const tmp = document.createElement('div');
-      // eslint-disable-next-line new-cap
-      const tmpQr = new window.QRCode(tmp, {
-        text: cleanPayload,
-        width: 256,
-        height: 256,
-        colorDark: '#000000',
-        colorLight: '#FFFFFF',
-        correctLevel
-      });
-      const svgHtml = buildCrispQrSvg(tmpQr, sizePx);
-      if (svgHtml) {
-        targetElement.innerHTML = svgHtml;
-        return;
-      }
-    } catch (err) {
-      console.warn('[RedOne QR] No se pudo generar SVG vectorial, usando imagen:', err);
-    }
-
-    try {
-      targetElement.innerHTML = '';
-      // eslint-disable-next-line no-new
-      new window.QRCode(targetElement, {
-        text: cleanPayload,
-        width: sizePx,
-        height: sizePx,
-        colorDark: '#000000',
-        colorLight: '#FFFFFF',
-        correctLevel
-      });
-      targetElement.style.padding = '6px';
-      targetElement.style.background = '#FFFFFF';
-      targetElement.querySelectorAll('img').forEach((img) => {
-        img.style.imageRendering = 'pixelated';
-        img.style.maxWidth = '100%';
-        img.style.height = 'auto';
-      });
-      return;
-    } catch (err) {
-      console.warn('[RedOne QR] Fallback SVG activado:', err);
-    }
-  } else {
-    console.error(
-      '[RedOne QR] window.QRCode no está cargado. El respaldo NO es un QR escaneable; revisa que qrcode.min.js cargue.'
-    );
-  }
-
-  const safeText = cleanPayload.replace(/[<>&"']/g, '');
-  targetElement.setAttribute('data-qr-fallback', 'true');
-  targetElement.innerHTML = `
-    <div style="display:inline-flex;flex-direction:column;align-items:center;border:1.5px solid #000;padding:6px 10px;background:#fff;color:#000;max-width:100%;box-sizing:border-box;line-height:1.2;">
-      <svg width="${sizePx}" height="34" viewBox="0 0 120 34" style="max-width:100%;" aria-label="Código ${safeText}">
-        <rect x="2" y="2" width="4" height="30" fill="#000"/>
-        <rect x="9" y="2" width="2" height="30" fill="#000"/>
-        <rect x="14" y="2" width="6" height="30" fill="#000"/>
-        <rect x="24" y="2" width="2" height="30" fill="#000"/>
-        <rect x="30" y="2" width="5" height="30" fill="#000"/>
-        <rect x="39" y="2" width="3" height="30" fill="#000"/>
-        <rect x="46" y="2" width="6" height="30" fill="#000"/>
-        <rect x="56" y="2" width="2" height="30" fill="#000"/>
-        <rect x="62" y="2" width="4" height="30" fill="#000"/>
-        <rect x="70" y="2" width="6" height="30" fill="#000"/>
-        <rect x="80" y="2" width="2" height="30" fill="#000"/>
-        <rect x="86" y="2" width="5" height="30" fill="#000"/>
-        <rect x="95" y="2" width="3" height="30" fill="#000"/>
-        <rect x="102" y="2" width="6" height="30" fill="#000"/>
-        <rect x="112" y="2" width="4" height="30" fill="#000"/>
-      </svg>
-      <span style="font-size:10px;font-weight:800;margin-top:3px;letter-spacing:0.08em;word-break:break-all;">${safeText}</span>
-    </div>
-  `;
-}
-
-export function parseRedOneQrPayload(rawText) {
-  const raw = String(rawText || '').trim();
-  if (!raw) {
-    return { raw: '', kind: 'UNKNOWN', folio: '', device: '', extra: '' };
-  }
-
-  const parts = raw.split('|').map((p) => p.trim());
-  if (parts.length >= 3 && parts[0].toUpperCase() === 'REDONE') {
-    const tag = parts[1].toUpperCase();
-    const folio = parts[2] || '';
-    const device = parts[3] || '';
-    const extra = parts.slice(4).join(' | ');
-
-    if (tag === 'ORDEN' || tag === 'ORDER') {
-      return { raw, kind: 'ORDER', folio, device, extra };
-    }
-    if (tag === 'VENTA' || tag === 'SALE') {
-      return { raw, kind: 'SALE', folio, device, extra };
-    }
-    if (tag === 'COT' || tag === 'QUOTE') {
-      return { raw, kind: 'QUOTE', folio, device, extra };
-    }
-    return { raw, kind: 'UNKNOWN', folio, device, extra };
-  }
-
-  const folioMatch = raw.match(/\b(ORD-\d+|VTA-\d+|COT-\d+)\b/i);
-  if (folioMatch) {
-    const matched = folioMatch[1].toUpperCase();
-    const kind = matched.startsWith('ORD-')
-      ? 'ORDER'
-      : matched.startsWith('VTA-')
-        ? 'SALE'
-        : 'QUOTE';
-    return { raw, kind, folio: matched, device: '', extra: '' };
-  }
-
-  return { raw, kind: 'UNKNOWN', folio: raw, device: '', extra: '' };
-}
-
-function hasBarcodeDetectorSupport() {
-  return typeof window !== 'undefined' && typeof window.BarcodeDetector === 'function';
-}
-
-let cachedQrDetector;
-
-async function createQrDetector() {
-  if (cachedQrDetector !== undefined) return cachedQrDetector;
-  if (!hasBarcodeDetectorSupport()) {
-    cachedQrDetector = null;
-    return null;
-  }
-  try {
-    cachedQrDetector = new window.BarcodeDetector({ formats: ['qr_code'] });
-  } catch (_) {
-    try {
-      cachedQrDetector = new window.BarcodeDetector();
-    } catch (__) {
-      cachedQrDetector = null;
-    }
-  }
-  return cachedQrDetector;
-}
-
-export async function detectQrFromElement(source) {
-  const detector = await createQrDetector();
-  if (!detector || !source) return null;
-  try {
-    const codes = await detector.detect(source);
-    if (Array.isArray(codes) && codes.length > 0) {
-      const val = String(codes[0].rawValue || '').trim();
-      if (val) return val;
-    }
-  } catch (_) {}
-  return null;
-}
-
-export async function scanQrFromImageFile(file) {
-  if (!file) return null;
-  if (typeof createImageBitmap === 'function') {
-    try {
-      const bitmap = await createImageBitmap(file);
-      const found = await detectQrFromElement(bitmap);
-      if (typeof bitmap.close === 'function') bitmap.close();
-      if (found) return found;
-    } catch (_) {}
-  }
-
-  return new Promise((resolve) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const img = new Image();
-      img.onload = async () => {
-        const found = await detectQrFromElement(img);
-        resolve(found);
-      };
-      img.onerror = () => resolve(null);
-      img.src = String(reader.result || '');
-    };
-    reader.onerror = () => resolve(null);
-    reader.readAsDataURL(file);
-  });
-}
-
-function escapeAttr(str) {
+function escapeHtml(str) {
   return String(str ?? '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
@@ -235,249 +248,325 @@ function escapeAttr(str) {
     .replace(/"/g, '&quot;');
 }
 
-export function openQrScannerModal(options = {}) {
-  if (typeof document === 'undefined') return;
-  const onDecoded = typeof options.onDecoded === 'function' ? options.onDecoded : null;
+function formatDateTimeMX(isoString) {
+  const dateObj = isoString ? new Date(isoString) : new Date();
+  if (Number.isNaN(dateObj.getTime())) return new Date().toLocaleString('es-MX', { hour12: false });
+  return dateObj.toLocaleString('es-MX', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false
+  });
+}
 
-  const modalRoot = document.getElementById('ticket-modal-root') || document.body;
-  const existing = document.getElementById('redone-qr-scanner-overlay');
-  if (existing) existing.remove();
+function buildCompactHeaderHtml(cfg, titleLabel, folio) {
+  const workshopName = cfg.workshop?.nombre || 'RedOne';
+  const telefono = cfg.workshop?.telefono || '';
 
-  let stream = null;
-  let rafId = null;
-  let closed = false;
-  let lastScanTs = 0;
-
-  const stopCamera = () => {
-    closed = true;
-    if (rafId) {
-      cancelAnimationFrame(rafId);
-      rafId = null;
-    }
-    if (stream) {
-      stream.getTracks().forEach((t) => {
-        try {
-          t.stop();
-        } catch (_) {}
-      });
-      stream = null;
-    }
-  };
-
-  const overlay = document.createElement('div');
-  overlay.id = 'redone-qr-scanner-overlay';
-  overlay.setAttribute('role', 'dialog');
-  overlay.setAttribute('aria-modal', 'true');
-  overlay.setAttribute('aria-label', 'Lector de código QR RedOne');
-  overlay.style.cssText =
-    'position:fixed;inset:0;z-index:9995;background:rgba(9,12,18,0.86);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;padding:16px;overflow-y:auto;';
-
-  overlay.innerHTML = `
-    <div class="card w-full max-w-md space-y-4" style="max-height:92vh;overflow-y:auto;">
-      <div class="flex items-center justify-between gap-2 border-b pb-3">
-        <div class="flex items-center gap-2">
-          <i class="fa-solid fa-qrcode theme-text" aria-hidden="true"></i>
-          <h2 class="text-sm font-black" style="margin:0;color:var(--text-primary);">Escanear Código QR</h2>
-        </div>
-        <button type="button" id="btn-qr-scanner-close" class="btn btn-danger btn-sm btn-icon-only" aria-label="Cerrar lector QR">
-          <i class="fa-solid fa-xmark" aria-hidden="true"></i>
-        </button>
-      </div>
-
-      <div id="qr-camera-box" class="rounded-xl border overflow-hidden relative" style="background:#000;border-color:var(--border-subtle);min-height:210px;display:flex;align-items:center;justify-content:center;">
-        <video id="qr-scanner-video" playsinline muted style="width:100%;max-height:260px;object-fit:cover;display:none;"></video>
-        <div id="qr-camera-status" class="p-4 text-center space-y-1.5" style="color:#CBD5E1;">
-          <i class="fa-solid fa-camera text-xl" aria-hidden="true"></i>
-          <p class="text-xs font-bold" style="margin:0;">Preparando cámara...</p>
-          <p class="text-[11px]" style="margin:0;color:#94A3B8;">Apunta al código QR del ticket o etiqueta trasera del equipo.</p>
+  return `
+    <div style="text-align:center;border-bottom:1px dashed #000;padding-bottom:3px;margin-bottom:3px;">
+      <div class="ticket-logo-wrap" style="margin-bottom:2px;">
+        <img
+          src="assets/logo-light.png"
+          alt="${escapeHtml(workshopName)}"
+          class="ticket-logo-img"
+          onerror="this.style.display='none';var fb=this.nextElementSibling;if(fb)fb.style.display='block';"
+        />
+        <div style="display:none;font-size:13px;font-weight:900;letter-spacing:0.03em;color:#000;">
+          ${escapeHtml(workshopName)}
         </div>
       </div>
-
-      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-        <label class="btn btn-secondary btn-sm w-full cursor-pointer" style="margin:0;">
-          <i class="fa-solid fa-image" aria-hidden="true"></i>
-          <span>Tomar / Elegir Foto QR</span>
-          <input type="file" id="qr-file-input" accept="image/*" capture="environment" class="hidden" />
-        </label>
-        <button type="button" id="btn-qr-retry-cam" class="btn btn-secondary btn-sm w-full">
-          <i class="fa-solid fa-rotate" aria-hidden="true"></i>
-          <span>Reiniciar Cámara</span>
-        </button>
+      ${telefono ? `<div style="font-size:8px;color:#000;">Tel / WA: ${escapeHtml(telefono)}</div>` : ''}
+      <div style="margin-top:2px;font-size:8.5px;font-weight:900;">
+        ${escapeHtml(titleLabel)}${folio ? ` · ${escapeHtml(folio)}` : ''}
       </div>
+    </div>
+  `;
+}
 
-      <div class="rounded-xl border p-3 space-y-2" style="background:var(--bg-input);border-color:var(--border-subtle);">
-        <label for="qr-manual-input" class="form-label">
-          <span>Folio o código QR manual</span>
-        </label>
-        <div class="flex gap-2">
-          <input
-            type="text"
-            id="qr-manual-input"
-            placeholder="Ej. ORD-0001 o REDONE|ORDEN|ORD-0001|..."
-            class="form-input form-input-mono text-xs font-bold"
-            autocomplete="off"
-          />
-          <button type="button" id="btn-qr-apply-manual" class="btn btn-primary btn-sm shrink-0">
-            Buscar
+function buildOrderTicketBody(order, cfg) {
+  const costoRef = Math.max(0, Number(order.costoRefaccion) || 0);
+  const manoObra = Math.max(0, Number(order.manoObra) || 0);
+  const rawTotal = Math.max(0, Number(order.precioTotal) || 0);
+  const total = rawTotal > 0 ? rawTotal : costoRef + manoObra;
+  const anticipo = Math.max(0, Number(order.anticipo) || 0);
+  const restoPorPagar =
+    order.saldoPendiente !== undefined && order.saldoPendiente !== null
+      ? Math.max(0, Number(order.saldoPendiente) || 0)
+      : Math.max(0, total - anticipo);
+
+  const hasAdvance = anticipo > 0;
+  const isPaidFull = restoPorPagar <= 0 && total > 0;
+
+  return `
+    ${buildCompactHeaderHtml(cfg, 'TICKET CLIENTE', order.folio)}
+
+    <div style="font-size:9px;line-height:1.25;border-bottom:1px dashed #000;padding-bottom:3px;margin-bottom:3px;">
+      <div><strong>Fecha:</strong> ${escapeHtml(formatDateTimeMX(order.createdAt))}</div>
+      <div><strong>Cliente:</strong> ${escapeHtml(order.clienteNombre || 'Cliente')}</div>
+      <div><strong>Equipo:</strong> ${escapeHtml(order.equipoCompleto || 'Equipo')}</div>
+      <div><strong>Servicio:</strong> ${escapeHtml(order.servicioSolicitado || 'Reparación')}</div>
+    </div>
+
+    <div style="font-size:9px;line-height:1.3;border-bottom:1px dashed #000;padding-bottom:3px;margin-bottom:3px;">
+      <table class="thermal-kv-table">
+        ${
+          hasAdvance
+            ? `
+            <tr>
+              <td>Anticipo:</td>
+              <td class="thermal-kv-val"><strong>${escapeHtml(formatMXN(anticipo))}</strong></td>
+            </tr>
+          `
+            : ''
+        }
+        <tr>
+          <td><strong>Resto por pagar:</strong></td>
+          <td class="thermal-kv-val">
+            <strong>${escapeHtml(formatMXN(restoPorPagar))}</strong>
+            ${isPaidFull ? '<br><span style="font-size:8px;">(Pagado)</span>' : ''}
+          </td>
+        </tr>
+      </table>
+    </div>
+
+    <div style="text-align:center;font-size:8px;line-height:1.2;">
+      <div>Garantía: ${escapeHtml(order.garantiaTexto || '30 días')}</div>
+      <div>Presenta este ticket al recoger</div>
+    </div>
+  `;
+}
+
+function buildQrStickerBody(order, cfg) {
+  const workshopName = cfg.workshop?.nombre || 'RedOne';
+  return `
+    <div style="text-align:center;padding:1px 0;">
+      <div style="font-size:8.5px;font-weight:900;color:#000;">
+        ${escapeHtml(workshopName)} · ${escapeHtml(order.folio || '')}
+      </div>
+      <div style="font-size:8px;color:#000;margin-bottom:2px;">
+        ${escapeHtml(order.equipoCompleto || 'Equipo')}
+      </div>
+      <div id="ticket-qr-mount" style="display:inline-block;"></div>
+    </div>
+  `;
+}
+
+function buildSaleTicketBody(sale, cfg) {
+  const items = Array.isArray(sale.items) ? sale.items : [];
+  const rowsHtml = items
+    .map(
+      (it) => `
+      <div style="border-bottom:1px dotted #999;padding:2px 0;font-size:8.5px;">
+        <div style="font-weight:700;">${escapeHtml(it.nombre)}</div>
+        <table class="thermal-kv-table">
+          <tr>
+            <td>${Number(it.cantidad || 1)} x ${escapeHtml(formatMXN(it.precioUnitario))}</td>
+            <td class="thermal-kv-val"><strong>${escapeHtml(formatMXN(it.subtotal))}</strong></td>
+          </tr>
+        </table>
+      </div>
+    `
+    )
+    .join('');
+
+  return `
+    ${buildCompactHeaderHtml(cfg, 'NOTA DE VENTA', sale.folio)}
+    <div style="font-size:8.5px;line-height:1.25;border-bottom:1px dashed #000;padding-bottom:3px;margin-bottom:3px;">
+      <div><strong>Fecha:</strong> ${escapeHtml(formatDateTimeMX(sale.fecha || sale.createdAt))}</div>
+      <div><strong>Cliente:</strong> ${escapeHtml(sale.clienteNombre || 'Público General')}</div>
+    </div>
+    <div style="margin-bottom:3px;">${rowsHtml}</div>
+    <div style="font-size:9px;border-top:1px solid #000;padding-top:3px;">
+      <table class="thermal-kv-table">
+        <tr>
+          <td><strong>Resto por pagar:</strong></td>
+          <td class="thermal-kv-val">
+            <strong>${escapeHtml(formatMXN(0))}</strong><br><span style="font-size:8px;">(Pagado)</span>
+          </td>
+        </tr>
+        <tr>
+          <td>Total pagado:</td>
+          <td class="thermal-kv-val"><strong>${escapeHtml(formatMXN(sale.total))}</strong></td>
+        </tr>
+      </table>
+    </div>
+  `;
+}
+
+/**
+ * Cola del ticket: dos renglones en blanco y en el tercero 15 puntos centrados.
+ */
+function buildFeedTailHtml() {
+  return `
+    <div aria-hidden="true" style="text-align:center;font-size:9px;line-height:1.2;color:#000;">
+      <div>&#160;</div>
+      <div>&#160;</div>
+      <div>...............</div>
+    </div>
+  `;
+}
+
+function buildQuoteTicketBody(quote, cfg) {
+  return `
+    ${buildCompactHeaderHtml(cfg, 'COTIZACIÓN', quote.folio)}
+    <div style="font-size:8.5px;line-height:1.25;border-bottom:1px dashed #000;padding-bottom:3px;margin-bottom:3px;">
+      <div><strong>Fecha:</strong> ${escapeHtml(formatDateTimeMX(quote.createdAt))}</div>
+      <div><strong>Cliente:</strong> ${escapeHtml(quote.clienteNombre || 'Cliente')}</div>
+      <div><strong>Equipo:</strong> ${escapeHtml(quote.equipo || '')}</div>
+      <div><strong>Servicio:</strong> ${escapeHtml(quote.servicio || 'Reparación')}</div>
+    </div>
+    <div style="font-size:9px;line-height:1.3;">
+      <table class="thermal-kv-table">
+        ${
+          Number(quote.totalIncell) > 0
+            ? `<tr><td>INCELL:</td><td class="thermal-kv-val"><strong>${escapeHtml(formatMXN(quote.totalIncell))}</strong></td></tr>`
+            : ''
+        }
+        ${
+          Number(quote.totalOled) > 0
+            ? `<tr><td>OLED / Orig.:</td><td class="thermal-kv-val"><strong>${escapeHtml(formatMXN(quote.totalOled))}</strong></td></tr>`
+            : ''
+        }
+        ${
+          Number(quote.totalUnico) > 0
+            ? `<tr><td>Total:</td><td class="thermal-kv-val"><strong>${escapeHtml(formatMXN(quote.totalUnico))}</strong></td></tr>`
+            : ''
+        }
+      </table>
+    </div>
+  `;
+}
+
+export function openThermalTicketModal(type, data) {
+  ensureThermalPrintStyles();
+  const root = document.getElementById('ticket-modal-root');
+  if (!root || !data) return;
+
+  const cfg = storageAdapter.getConfig();
+  let widthMode = cfg.workshop?.ticketSize === '80mm' ? '80mm' : '58mm';
+
+  let innerTicketHtml = '';
+  let qrPayload = '';
+  let modalTitle = 'Vista Previa de Ticket';
+
+  if (type === 'QR_STICKER' || type === 'ALLY_BACK') {
+    innerTicketHtml = buildQrStickerBody(data, cfg);
+    qrPayload = `REDONE|ORDEN|${data.folio}|${data.equipoCompleto || ''}`;
+    modalTitle = `QR Equipo · ${data.folio || ''}`;
+  } else if (type === 'ORDER') {
+    innerTicketHtml = buildOrderTicketBody(data, cfg);
+    qrPayload = '';
+    modalTitle = `Ticket Cliente · ${data.folio || ''}`;
+  } else if (type === 'SALE') {
+    innerTicketHtml = buildSaleTicketBody(data, cfg);
+    qrPayload = '';
+    modalTitle = `Ticket Venta · ${data.folio || ''}`;
+  } else {
+    innerTicketHtml = buildQuoteTicketBody(data, cfg);
+    qrPayload = '';
+    modalTitle = `Cotización · ${data.folio || ''}`;
+  }
+
+  // Dos renglones en blanco + 15 puntos centrados en el tercer renglón al final del ticket
+  innerTicketHtml += buildFeedTailHtml();
+
+  root.innerHTML = `
+    <div
+      id="ticket-modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Vista previa de ticket térmico"
+      style="position:fixed;inset:0;z-index:9500;background:rgba(10,13,18,0.86);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;padding:16px;overflow-y:auto;"
+    >
+      <div class="card w-full max-w-md space-y-4" style="max-height:92vh;overflow-y:auto;">
+        <div id="ticket-modal-header" class="flex items-center justify-between gap-2 border-b pb-3">
+          <div class="flex items-center gap-2">
+            <i class="fa-solid fa-print theme-text" aria-hidden="true"></i>
+            <h2 class="text-sm font-black text-white" style="margin:0;">${escapeHtml(modalTitle)}</h2>
+          </div>
+
+          <div class="flex items-center gap-1.5">
+            <button type="button" id="btn-ticket-width-58" class="btn btn-sm ${widthMode === '58mm' ? 'btn-primary' : 'btn-secondary'}">58mm</button>
+            <button type="button" id="btn-ticket-width-80" class="btn btn-sm ${widthMode === '80mm' ? 'btn-primary' : 'btn-secondary'}">80mm</button>
+            <button type="button" id="btn-ticket-close" aria-label="Cerrar vista previa" class="btn btn-danger btn-sm btn-icon-only">
+              <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+            </button>
+          </div>
+        </div>
+
+        <div id="ticket-preview-box" style="background:#0B0E14;border:1px solid #2B313E;border-radius:12px;padding:14px;overflow-x:auto;">
+          <div id="thermal-print-area" class="thermal-ticket-sheet thermal-${widthMode}">
+            ${innerTicketHtml}
+          </div>
+        </div>
+
+        <div id="ticket-modal-footer" class="grid grid-cols-2 gap-2">
+          <button type="button" id="btn-ticket-close-footer" class="btn btn-secondary">
+            Cerrar
+          </button>
+          <button type="button" id="btn-ticket-print-now" class="btn btn-primary">
+            <i class="fa-solid fa-print" aria-hidden="true"></i>
+            <span>Imprimir</span>
           </button>
         </div>
       </div>
     </div>
   `;
 
-  modalRoot.appendChild(overlay);
+  const printArea = root.querySelector('#thermal-print-area');
+  const qrMount = root.querySelector('#ticket-qr-mount');
+  const getQrSize = (w) => (w === '80mm' ? 112 : 84);
 
-  const videoEl = overlay.querySelector('#qr-scanner-video');
-  const statusEl = overlay.querySelector('#qr-camera-status');
-  const manualInput = overlay.querySelector('#qr-manual-input');
-  const fileInput = overlay.querySelector('#qr-file-input');
+  if (qrMount && qrPayload) {
+    renderQRCodeInto(qrMount, qrPayload, getQrSize(widthMode));
+  }
 
-  const setStatus = (title, sub = '') => {
-    if (!statusEl) return;
-    statusEl.style.display = 'block';
-    statusEl.innerHTML = `
-      <p class="text-xs font-bold" style="margin:0;color:#F8FAFC;">${escapeAttr(title)}</p>
-      ${sub ? `<p class="text-[11px]" style="margin:0;color:#94A3B8;">${escapeAttr(sub)}</p>` : ''}
-    `;
-  };
-
-  const emitCode = (rawVal) => {
-    const clean = String(rawVal || '').trim();
-    if (!clean) return;
-    const parsed = parseRedOneQrPayload(clean);
-    stopCamera();
-    overlay.remove();
-    if (onDecoded) {
-      onDecoded(parsed, clean);
-    } else if (window.RedOne?.toast) {
-      window.RedOne.toast(`QR leído: ${parsed.folio || clean}`, 'success');
+  const updatePaperWidth = (newWidth) => {
+    widthMode = newWidth;
+    if (printArea) {
+      printArea.className = `thermal-ticket-sheet thermal-${widthMode}`;
     }
-  };
-
-  const scanLoop = async (ts) => {
-    if (closed || !videoEl || videoEl.readyState < 2) {
-      if (!closed) rafId = requestAnimationFrame(scanLoop);
-      return;
-    }
-    const now = typeof ts === 'number' ? ts : performance.now();
-    if (now - lastScanTs < 120) {
-      rafId = requestAnimationFrame(scanLoop);
-      return;
-    }
-    lastScanTs = now;
-
-    const found = await detectQrFromElement(videoEl);
-    if (found) {
-      emitCode(found);
-      return;
-    }
-    if (!closed) {
-      rafId = requestAnimationFrame(scanLoop);
-    }
-  };
-
-  const startCamera = async () => {
-    if (closed) return;
-    stopCamera();
-    closed = false;
-
-    const canStream =
-      typeof navigator !== 'undefined' &&
-      navigator.mediaDevices &&
-      typeof navigator.mediaDevices.getUserMedia === 'function';
-
-    if (!canStream) {
-      setStatus(
-        'Cámara en vivo no disponible aquí',
-        'Usa "Tomar / Elegir Foto QR" o escribe el folio manualmente.'
-      );
-      return;
-    }
-
-    try {
-      stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: { ideal: 'environment' } },
-        audio: false
-      });
-      if (closed) {
-        stopCamera();
-        return;
-      }
-      if (videoEl) {
-        videoEl.srcObject = stream;
-        videoEl.style.display = 'block';
-        await videoEl.play().catch(() => {});
-      }
-      if (!hasBarcodeDetectorSupport()) {
-        setStatus(
-          'Cámara activa (sin lector automático en este navegador)',
-          'Usa "Tomar / Elegir Foto QR" o escribe el folio.'
-        );
-      } else if (statusEl) {
-        statusEl.style.display = 'none';
-      }
-      rafId = requestAnimationFrame(scanLoop);
-    } catch (_) {
-      setStatus(
-        'No se pudo abrir la cámara',
-        'Revisa permisos o usa "Tomar / Elegir Foto QR" / folio manual.'
-      );
+    const btn58 = root.querySelector('#btn-ticket-width-58');
+    const btn80 = root.querySelector('#btn-ticket-width-80');
+    if (btn58) btn58.className = `btn btn-sm ${widthMode === '58mm' ? 'btn-primary' : 'btn-secondary'}`;
+    if (btn80) btn80.className = `btn btn-sm ${widthMode === '80mm' ? 'btn-primary' : 'btn-secondary'}`;
+    if (qrMount && qrPayload) {
+      renderQRCodeInto(qrMount, qrPayload, getQrSize(widthMode));
     }
   };
 
   const closeModal = () => {
-    stopCamera();
-    overlay.remove();
+    removePageSize();
+    root.innerHTML = '';
   };
 
-  overlay.querySelector('#btn-qr-scanner-close')?.addEventListener('click', closeModal);
-  overlay.addEventListener('click', (e) => {
-    if (e.target === overlay) closeModal();
+  root.querySelector('#btn-ticket-width-58')?.addEventListener('click', () => updatePaperWidth('58mm'));
+  root.querySelector('#btn-ticket-width-80')?.addEventListener('click', () => updatePaperWidth('80mm'));
+  root.querySelector('#btn-ticket-close')?.addEventListener('click', closeModal);
+  root.querySelector('#btn-ticket-close-footer')?.addEventListener('click', closeModal);
+  root.querySelector('#ticket-modal-backdrop')?.addEventListener('click', (e) => {
+    if (e.target.id === 'ticket-modal-backdrop') closeModal();
   });
 
-  overlay.querySelector('#btn-qr-retry-cam')?.addEventListener('click', () => {
-    startCamera();
+  root.querySelector('#btn-ticket-print-now')?.addEventListener('click', async () => {
+    await waitForRender(printArea);
+    const isQrTicket = type === 'QR_STICKER' || type === 'ALLY_BACK';
+    const feedMm = isQrTicket
+      ? Number(cfg.workshop?.qrFeedMm) || DEFAULT_QR_TEAR_FEED_MM
+      : Number(cfg.workshop?.ticketFeedMm) || DEFAULT_TEAR_FEED_MM;
+    applyPageSize(printArea, widthMode, feedMm);
+    window.print();
   });
+}
 
-  fileInput?.addEventListener('change', async (e) => {
-    const file = e.target?.files?.[0];
-    if (!file) return;
-    setStatus('Analizando imagen...', 'Buscando código QR en la foto.');
-    const found = await scanQrFromImageFile(file);
-    if (found) {
-      emitCode(found);
-    } else {
-      setStatus(
-        'No se detectó un QR en la imagen',
-        'Intenta acercar más el QR o escribe el folio manualmente.'
-      );
-    }
-    e.target.value = '';
-  });
-
-  overlay.querySelector('#btn-qr-apply-manual')?.addEventListener('click', () => {
-    const val = String(manualInput?.value || '').trim();
-    if (!val) {
-      window.RedOne?.toast?.('Escribe o pega un folio o código QR.', 'warning');
-      return;
-    }
-    emitCode(val);
-  });
-
-  manualInput?.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      overlay.querySelector('#btn-qr-apply-manual')?.click();
-    }
-  });
-
-  startCamera();
+export function openAllyBackTicketModal(order) {
+  openThermalTicketModal('QR_STICKER', order);
 }
 
 export default {
-  renderQRCodeInto,
-  parseRedOneQrPayload,
-  detectQrFromElement,
-  scanQrFromImageFile,
-  openQrScannerModal
+  openThermalTicketModal,
+  openAllyBackTicketModal
 };

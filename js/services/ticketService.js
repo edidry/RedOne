@@ -8,8 +8,8 @@
  *   No expone mano de obra interna ni costos internos del taller.
  * - Modo QR_STICKER ("Imprimir QR") para imprimir únicamente el QR y folio
  *   para pegar en la parte trasera del equipo.
- * - Renglones en blanco al final + 15 puntos centrados para que el contenido
- *   avance más allá del corte.
+ * - 2 renglones en blanco al inicio y 2 renglones en blanco + 15 puntos
+ *   centrados al final.
  * - Soporta anchos térmicos de 58mm y 80mm configurables en RedOne.
  * - Imprime en UNA sola página (1/1) sin hojas en blanco ni duplicados.
  * - Moneda estricta: Pesos Mexicanos ($0.00 MXN).
@@ -191,6 +191,12 @@ function ensureThermalPrintStyles() {
   document.head.appendChild(styleEl);
 }
 
+function buildTopBlankLinesHtml(linesCount = 2) {
+  const safeCount = Math.max(1, Number(linesCount) || 1);
+  const rows = Array.from({ length: safeCount }, () => '<div>&#160;</div>').join('');
+  return `<div class="thermal-tail-feed" aria-hidden="true">${rows}</div>`;
+}
+
 function buildBlankLinesTailHtml(linesCount = 2) {
   const safeCount = Math.max(1, Number(linesCount) || 1);
   const rows = Array.from({ length: safeCount }, () => '<div>&#160;</div>').join('');
@@ -262,6 +268,7 @@ function buildOrderTicketBody(order, cfg) {
   const isPaidFull = restoPorPagar <= 0 && total > 0;
 
   return `
+    ${buildTopBlankLinesHtml(2)}
     ${buildCompactHeaderHtml(cfg, 'TICKET CLIENTE', order.folio)}
 
     <div style="font-size:9px;line-height:1.3;border-bottom:1px dashed #000;padding-bottom:4px;margin-bottom:4px;">
@@ -306,6 +313,7 @@ function buildOrderTicketBody(order, cfg) {
 function buildQrStickerBody(order, cfg) {
   const workshopName = cfg.workshop?.nombre || 'RedOne';
   return `
+    ${buildTopBlankLinesHtml(2)}
     <div style="text-align:center;padding:2px 0;">
       <div style="font-size:8.5px;font-weight:900;color:#000;">
         ${escapeHtml(workshopName)} · ${escapeHtml(order.folio || '')}
@@ -338,6 +346,7 @@ function buildSaleTicketBody(sale, cfg) {
     .join('');
 
   return `
+    ${buildTopBlankLinesHtml(2)}
     ${buildCompactHeaderHtml(cfg, 'NOTA DE VENTA', sale.folio)}
     <div style="font-size:8.5px;line-height:1.3;border-bottom:1px dashed #000;padding-bottom:3px;margin-bottom:4px;">
       <div><strong>Fecha:</strong> ${escapeHtml(formatDateTimeMX(sale.fecha || sale.createdAt))}</div>
@@ -362,6 +371,7 @@ function buildSaleTicketBody(sale, cfg) {
 
 function buildQuoteTicketBody(quote, cfg) {
   return `
+    ${buildTopBlankLinesHtml(2)}
     ${buildCompactHeaderHtml(cfg, 'COTIZACIÓN', quote.folio)}
     <div style="font-size:8.5px;line-height:1.3;border-bottom:1px dashed #000;padding-bottom:4px;margin-bottom:4px;">
       <div><strong>Fecha:</strong> ${escapeHtml(formatDateTimeMX(quote.createdAt))}</div>

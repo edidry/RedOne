@@ -3,15 +3,6 @@
  * REDONE V5.1 — SERVICIO DE VISTA PREVIA E IMPRESIÓN DE TICKETS TÉRMICOS
  * Archivo: js/services/ticketService.js
  * ============================================================================
- * - Ticket de orden para cliente compacto sin QR (ahorro de papel térmico):
- *   fecha, cliente, equipo, servicio, anticipo (si aplica) y resto por pagar.
- *   No expone mano de obra interna ni costos internos del taller.
- * - Modo QR_STICKER ("Imprimir QR") para imprimir únicamente el QR y folio
- *   para pegar en la parte trasera del equipo.
- * - Soporta anchos térmicos de 58mm y 80mm configurables en RedOne.
- * - Imprime en UNA sola página (1/1) sin hojas en blanco ni cortes:
- *   el alto de la página se mide y se define justo antes de imprimir.
- * - Moneda estricta: Pesos Mexicanos ($0.00 MXN).
  */
 
 import { storageAdapter } from './storageAdapter.js';
@@ -21,31 +12,9 @@ import { renderQRCodeInto } from './qrService.js';
 const PRINT_STYLE_ID = 'redone-thermal-print-style-v5';
 const PRINT_PAGE_STYLE_ID = 'redone-thermal-page-size';
 
-/**
- * Papel en blanco (en mm) que la impresora avanza al final del ticket.
- * La cabeza térmica está unos 10–15 mm antes de la barra de corte; si el
- * ticket no avanza ese tramo, la última parte se queda adentro de la impresora.
- * Si aún se queda adentro, sube este número (ej. 18 o 20).
- * Si sobra mucho papel en blanco, bájalo (ej. 10).
- * También se puede cambiar desde la configuración: cfg.workshop.ticketFeedMm
- */
 const DEFAULT_TEAR_FEED_MM = 16;
-
-/**
- * Avance extra para la etiqueta QR (el QR queda al final del ticket, así que
- * necesita un poco más de papel para salir completo).
- * También se puede cambiar desde la configuración: cfg.workshop.qrFeedMm
- */
 const DEFAULT_QR_TEAR_FEED_MM = 22;
 
-/* ----------------------------------------------------------------------------
- * Utilidades de impresión (alto de página dinámico)
- * -------------------------------------------------------------------------- */
-
-/**
- * Espera a que las imágenes (logo) y el QR terminen de dibujarse
- * antes de medir el alto del ticket.
- */
 function waitForRender(area) {
   if (!area) return Promise.resolve();
   const imgs = Array.from(area.querySelectorAll('img'));
@@ -62,10 +31,6 @@ function waitForRender(area) {
     .then(() => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res))));
 }
 
-/**
- * Mide el alto real del ticket y le dice a la impresora el tamaño exacto
- * de la página (ancho del rollo x alto del contenido).
- */
 function applyPageSize(area, widthMode, feedMm) {
   if (!area || typeof document === 'undefined') return;
   let el = document.getElementById(PRINT_PAGE_STYLE_ID);
@@ -84,10 +49,6 @@ function removePageSize() {
   if (typeof document === 'undefined') return;
   document.getElementById(PRINT_PAGE_STYLE_ID)?.remove();
 }
-
-/* ----------------------------------------------------------------------------
- * Estilos
- * -------------------------------------------------------------------------- */
 
 function ensureThermalPrintStyles() {
   if (typeof document === 'undefined') return;
@@ -315,11 +276,6 @@ function buildCompactHeaderHtml(cfg, titleLabel, folio) {
   `;
 }
 
-/* ----------------------------------------------------------------------------
- * TICKET 1: CLIENTE (sin QR y sin mano de obra interna)
- * Fecha, a nombre de quién, equipo, qué se le va a hacer,
- * anticipo (si hay) y resto por pagar.
- * -------------------------------------------------------------------------- */
 function buildOrderTicketBody(order, cfg) {
   const costoRef = Math.max(0, Number(order.costoRefaccion) || 0);
   const manoObra = Math.max(0, Number(order.manoObra) || 0);
@@ -373,9 +329,6 @@ function buildOrderTicketBody(order, cfg) {
   `;
 }
 
-/* ----------------------------------------------------------------------------
- * TICKET 2: ETIQUETA QR (solo QR y folio, para pegar en el equipo)
- * -------------------------------------------------------------------------- */
 function buildQrStickerBody(order, cfg) {
   const workshopName = cfg.workshop?.nombre || 'RedOne';
   return `
@@ -433,10 +386,6 @@ function buildSaleTicketBody(sale, cfg) {
   `;
 }
 
-/**
- * Cola del ticket: una línea en blanco y una línea de 10 puntos.
- * Solo sirve para que la impresora avance el papel y el ticket salga completo.
- */
 function buildFeedTailHtml() {
   return `
     <div aria-hidden="true" style="text-align:center;font-size:9px;line-height:1.2;color:#000;">
@@ -477,11 +426,6 @@ function buildQuoteTicketBody(quote, cfg) {
   `;
 }
 
-/**
- * Abre el modal global de vista previa e impresión de ticket térmico
- * @param {'ORDER'|'QR_STICKER'|'SALE'|'QUOTE'|'ALLY_BACK'} type
- * @param {Object} data
- */
 export function openThermalTicketModal(type, data) {
   ensureThermalPrintStyles();
   const root = document.getElementById('ticket-modal-root');
@@ -512,7 +456,6 @@ export function openThermalTicketModal(type, data) {
     modalTitle = `Cotización · ${data.folio || ''}`;
   }
 
-  // Línea en blanco + 10 puntos al final de todos los tickets (para que salga completo)
   innerTicketHtml += buildFeedTailHtml();
 
   root.innerHTML = `

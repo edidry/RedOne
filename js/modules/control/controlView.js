@@ -4,7 +4,9 @@
  * Archivo: js/modules/control/controlView.js
  * ============================================================================
  * - Listado agrupable y desplegable (acordeones) por Tienda Aliada / Sucursal,
- *   por Empleado o en Vista General, más tarjetas individuales contraíbles.
+ *   por Empleado o en Vista General, con grupos y tarjetas contraídos por
+ *   defecto para mayor rapidez y orden visual.
+ * - Sección de filtros de estado plegable para ahorrar espacio en pantalla.
  * - Destaca órdenes POR RECIBIR de tiendas aliadas y su estatus de ENTREGADAS
  *   para otras tiendas, con recepción rápida en taller sincronizada.
  * - Desplegable interno en cada orden para consultar todos los datos generales
@@ -37,7 +39,7 @@ import { openQrScannerModal } from '../../services/qrService.js';
 import { releaseOrderInventoryStock } from '../recepcion/recepcionView.js';
 import { cloudSyncService } from '../../services/cloudSyncService.js';
 
-const CONTROL_STYLE_ID = 'redone-control-styles-v10';
+const CONTROL_STYLE_ID = 'redone-control-styles-v11';
 const QR_LOOKUP_STORAGE_KEY = 'redone_qr_lookup_folio';
 let activeEscapeHandler = null;
 
@@ -80,6 +82,9 @@ const CONTROL_CSS = `
   user-select: none;
 }
 .ctrl-order-card.is-card-collapsed .ctrl-order-body {
+  display: none;
+}
+.ctrl-filters-collapsible.is-filters-collapsed {
   display: none;
 }
 .ctrl-details-toggle {
@@ -490,11 +495,24 @@ export async function renderControlView(container, session) {
   let activeFilter = 'ACTIVAS';
   let groupByMode = isAllySession ? 'GENERAL' : 'TIENDA';
   let searchQuery = '';
+  let filtersCollapsed = true;
 
   const collapsedGroups = new Set();
   const collapsedCards = new Set();
   const expandedDetailsIds = new Set();
   const editingOrderIds = new Set();
+
+  const collapseAllCurrentItems = (ordersList) => {
+    collapsedCards.clear();
+    collapsedGroups.clear();
+    ordersList.forEach((ord) => {
+      if (ord?.id) collapsedCards.add(ord.id);
+      const { key } = getOrderGroupKeyAndLabel(ord, groupByMode);
+      if (key) collapsedGroups.add(key);
+    });
+  };
+
+  collapseAllCurrentItems(allOrders);
 
   let activeInventoryModalOrderId = null;
   let inventoryModalQuery = '';
@@ -882,7 +900,7 @@ export async function renderControlView(container, session) {
 
     return `
       <article class="card space-y-3 ctrl-order-card ${isCardCollapsed ? 'is-card-collapsed' : ''}" data-order-card="${escapeHtml(ord.id)}">
-        <div class="flex items-start justify-between gap-2 border-b pb-2.5 ctrl-card-toggle" data-toggle-card="${escapeHtml(ord.id)}" title="Toca para contraer o desplegar esta orden">
+        <div class="flex items-start justify-between gap-2 ctrl-card-toggle" data-toggle-card="${escapeHtml(ord.id)}" title="Toca para contraer o desplegar esta orden">
           <div class="min-w-0 flex-1">
             <div class="flex flex-wrap items-center gap-1.5">
               <span class="badge badge-folio font-mono">${escapeHtml(ord.folio)}</span>
@@ -921,7 +939,7 @@ export async function renderControlView(container, session) {
           </div>
         </div>
 
-        <div class="ctrl-order-body space-y-3">
+        <div class="ctrl-order-body space-y-3 border-t pt-3">
           ${
             pendingReceive && !isAllySession
               ? `
@@ -1409,7 +1427,7 @@ export async function renderControlView(container, session) {
 
     if (groupByMode === 'GENERAL') {
       listEl.innerHTML = `
-        <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+        <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
           ${filtered.map((ord) => renderSingleOrderCard(ord)).join('')}
         </div>
       `;
@@ -1484,7 +1502,7 @@ export async function renderControlView(container, session) {
               </button>
 
               <div class="ctrl-group-body">
-                <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
                   ${grp.orders.map((ord) => renderSingleOrderCard(ord)).join('')}
                 </div>
               </div>
@@ -1807,6 +1825,7 @@ export async function renderControlView(container, session) {
           allOrders = allOrders.filter((o) => o.id !== id);
           editingOrderIds.delete(id);
           expandedDetailsIds.delete(id);
+          collapsedCards.delete(id);
           window.RedOne?.toast?.(`Orden ${target.folio} eliminada y sincronizada`, 'success');
           renderOrderCards();
         } catch (err) {
@@ -1866,7 +1885,7 @@ export async function renderControlView(container, session) {
   };
 
   container.innerHTML = `
-    <div class="space-y-5">
+    <div class="space-y-4">
       <div class="view-header">
         <div>
           <h2 class="view-title">
@@ -1874,7 +1893,7 @@ export async function renderControlView(container, session) {
             <span>Control de Órdenes de Taller</span>
           </h2>
           <p class="view-subtitle">
-            Órdenes por recibir de tiendas aliadas, estatus de entregadas a tiendas, ficha con foto y control B2B
+            Listas y tarjetas contraídas por defecto · Filtros plegables · Control B2B
           </p>
         </div>
 
@@ -1918,7 +1937,30 @@ export async function renderControlView(container, session) {
           </div>
         </div>
 
-        <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <div class="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              id="ctrl-btn-toggle-filters"
+              class="btn btn-secondary btn-sm"
+              aria-expanded="${filtersCollapsed ? 'false' : 'true'}"
+            >
+              <i class="fa-solid fa-sliders theme-text" aria-hidden="true"></i>
+              <span id="ctrl-toggle-filters-label">${filtersCollapsed ? 'Mostrar Filtros' : 'Ocultar Filtros'}</span>
+              <span class="badge badge-folio text-[10px]">${escapeHtml(activeFilter)}</span>
+            </button>
+          </div>
+
+          <div class="flex items-center gap-1.5">
+            <button type="button" id="ctrl-btn-expand-groups" class="btn btn-secondary btn-sm">Desplegar Todo</button>
+            <button type="button" id="ctrl-btn-collapse-groups" class="btn btn-secondary btn-sm">Contraer Todo</button>
+          </div>
+        </div>
+
+        <div
+          id="ctrl-filters-panel"
+          class="ctrl-filters-collapsible pt-1 ${filtersCollapsed ? 'is-filters-collapsed' : ''}"
+        >
           <div class="chip-group" role="tablist" aria-label="Filtrar órdenes por estado">
             <button type="button" data-filter-tab="ACTIVAS" class="chip-btn ${activeFilter === 'ACTIVAS' ? 'is-selected' : ''}">Activas en Taller</button>
             <button type="button" data-filter-tab="POR_RECIBIR_TIENDAS" class="chip-btn ${activeFilter === 'POR_RECIBIR_TIENDAS' ? 'is-selected' : ''}">Por Recibir (Tiendas)</button>
@@ -1928,15 +1970,10 @@ export async function renderControlView(container, session) {
             <button type="button" data-filter-tab="TODAS" class="chip-btn ${activeFilter === 'TODAS' ? 'is-selected' : ''}">Todas</button>
             <button type="button" data-filter-tab="CANCELADAS" class="chip-btn ${activeFilter === 'CANCELADAS' ? 'is-selected' : ''}">Canceladas</button>
           </div>
-
-          <div class="flex items-center gap-1.5">
-            <button type="button" id="ctrl-btn-expand-groups" class="btn btn-secondary btn-sm">Desplegar Todo</button>
-            <button type="button" id="ctrl-btn-collapse-groups" class="btn btn-secondary btn-sm">Contraer Todo</button>
-          </div>
         </div>
       </div>
 
-      <div id="control-orders-list" class="space-y-4"></div>
+      <div id="control-orders-list" class="space-y-3"></div>
 
       <div id="ctrl-inv-search-modal" class="ctrl-photo-modal hidden" role="dialog" aria-modal="true" aria-labelledby="ctrl-inv-modal-title">
         <div class="ctrl-inv-modal-card">
@@ -2046,6 +2083,16 @@ export async function renderControlView(container, session) {
     });
   });
 
+  container.querySelector('#ctrl-btn-toggle-filters')?.addEventListener('click', () => {
+    filtersCollapsed = !filtersCollapsed;
+    const panel = container.querySelector('#ctrl-filters-panel');
+    const btn = container.querySelector('#ctrl-btn-toggle-filters');
+    const lbl = container.querySelector('#ctrl-toggle-filters-label');
+    if (panel) panel.classList.toggle('is-filters-collapsed', filtersCollapsed);
+    if (btn) btn.setAttribute('aria-expanded', String(!filtersCollapsed));
+    if (lbl) lbl.textContent = filtersCollapsed ? 'Mostrar Filtros' : 'Ocultar Filtros';
+  });
+
   container.querySelector('#control-search-input')?.addEventListener('input', (e) => {
     searchQuery = e.target.value || '';
     renderOrderCards();
@@ -2053,7 +2100,7 @@ export async function renderControlView(container, session) {
 
   container.querySelector('#control-groupby-select')?.addEventListener('change', (e) => {
     groupByMode = e.target.value || 'TIENDA';
-    collapsedGroups.clear();
+    collapseAllCurrentItems(allOrders);
     renderOrderCards();
   });
 
@@ -2065,10 +2112,7 @@ export async function renderControlView(container, session) {
 
   container.querySelector('#ctrl-btn-collapse-groups')?.addEventListener('click', () => {
     const filtered = filterOrders();
-    filtered.forEach((ord) => {
-      const { key } = getOrderGroupKeyAndLabel(ord, groupByMode);
-      collapsedGroups.add(key);
-    });
+    collapseAllCurrentItems(filtered);
     renderOrderCards();
   });
 
@@ -2078,6 +2122,7 @@ export async function renderControlView(container, session) {
       container.querySelectorAll('[data-filter-tab]').forEach((b) => {
         b.classList.toggle('is-selected', b === tabBtn);
       });
+      collapseAllCurrentItems(filterOrders());
       renderOrderCards();
     });
   });

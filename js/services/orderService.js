@@ -468,10 +468,11 @@ export async function updateOrderFull(orderId, payload = {}, session) {
       : String(order.fotoEquipo || '').trim();
   const photoChanged = nextPhoto !== String(order.fotoEquipo || '').trim();
   const allyMeta = resolveAllyMetadata(payload, order, session);
+  const nextState = payload.estado && ORDER_STATUSES.includes(payload.estado) ? payload.estado : order.estado;
 
   const history = Array.isArray(order.historialEstados) ? [...order.historialEstados] : [];
   history.push({
-    estado: order.estado,
+    estado: nextState,
     fecha: new Date().toISOString(),
     usuario: session?.name || session?.username || 'Staff RedOne',
     nota: 'Orden editada desde recepción / control'
@@ -479,6 +480,9 @@ export async function updateOrderFull(orderId, payload = {}, session) {
 
   return persistOrderAndSync({
     ...order,
+    estado: nextState,
+    fechaEntrega:
+      nextState === 'ENTREGADO' ? order.fechaEntrega || new Date().toISOString() : order.fechaEntrega || null,
     tipoCliente: allyMeta.tipoCliente,
     origen: allyMeta.origen,
     sucursalAliada: allyMeta.sucursalAliada,
@@ -549,10 +553,6 @@ export async function deleteServiceOrder(orderId) {
     await storageAdapter.deleteItem(STORES.ORDERS, orderId, { triggerSync: false });
   } else if (typeof storageAdapter.removeItem === 'function') {
     await storageAdapter.removeItem(STORES.ORDERS, orderId);
-  } else {
-    const all = await storageAdapter.getAll(STORES.ORDERS);
-    const filtered = all.filter((item) => item.id !== orderId);
-    await storageAdapter.applyRemoteCollection(STORES.ORDERS, filtered);
   }
 
   try {
@@ -590,18 +590,25 @@ export async function updateOrderDetailsAndCosts(orderId, updates = {}, session)
   }
 
   const isAlly = isOrderFromAllyStore(order);
-  const pagadoTienda =
-    updates.pagadoTienda !== undefined ? Boolean(updates.pagadoTienda) : Boolean(order.pagadoTienda);
-
+  const prevAnticipo = Math.max(0, Number(order.anticipo) || 0);
   let anticipo =
     updates.anticipo !== undefined
       ? Math.min(precioTotal, Math.max(0, Number(updates.anticipo) || 0))
-      : Math.min(precioTotal, Math.max(0, Number(order.anticipo) || 0));
+      : Math.min(precioTotal, prevAnticipo);
 
-  if (isAlly && pagadoTienda) {
-    anticipo = precioTotal;
-  } else if (isAlly && updates.pagadoTienda === false) {
-    anticipo = 0;
+  let pagadoTienda =
+    updates.pagadoTienda !== undefined ? Boolean(updates.pagadoTienda) : Boolean(order.pagadoTienda);
+
+  if (isAlly) {
+    if (updates.pagadoTienda === true) {
+      anticipo = precioTotal;
+      pagadoTienda = true;
+    } else if (updates.pagadoTienda === false) {
+      anticipo = 0;
+      pagadoTienda = false;
+    } else if (pagadoTienda && precioTotal > anticipo) {
+      pagadoTienda = false;
+    }
   }
 
   const saldoPendiente = Math.max(0, precioTotal - anticipo);

@@ -8,7 +8,6 @@
  *   No expone mano de obra interna ni costos internos del taller.
  * - Modo QR_STICKER ("Imprimir QR") para imprimir únicamente el QR y folio
  *   para pegar en la parte trasera del equipo.
- * - Margen de avance intermedio (~5 líneas) al final para cortar sin tocar texto/QR.
  * - Soporta anchos térmicos de 58mm y 80mm configurables en RedOne.
  * - Imprime en UNA sola página (1/1) sin hojas en blanco ni duplicados.
  * - Moneda estricta: Pesos Mexicanos ($0.00 MXN).
@@ -45,13 +44,13 @@ function ensureThermalPrintStyles() {
     .thermal-ticket-sheet.thermal-58mm {
       width: 42mm;
       max-width: 42mm;
-      padding: 0.5mm 1mm 4mm 1mm;
+      padding: 1mm 1mm 3.5mm 1mm;
       font-size: 9px;
     }
     .thermal-ticket-sheet.thermal-80mm {
       width: 72mm;
       max-width: 72mm;
-      padding: 1mm 2mm 4.5mm 2mm;
+      padding: 1.5mm 2mm 4mm 2mm;
       font-size: 10.5px;
     }
     .thermal-ticket-sheet .ticket-logo-wrap {
@@ -80,12 +79,6 @@ function ensureThermalPrintStyles() {
       text-align: right;
       white-space: nowrap;
       padding-left: 4px;
-    }
-    .thermal-tail-feed {
-      font-size: 9px;
-      line-height: 1.35;
-      color: #000000;
-      user-select: none;
     }
 
     @media print {
@@ -153,7 +146,7 @@ function ensureThermalPrintStyles() {
         min-height: 0 !important;
         max-height: none !important;
         margin: 0 auto !important;
-        padding: 0.5mm 0.5mm 5mm 0.5mm !important;
+        padding: 1mm 0.5mm 4mm 0.5mm !important;
         background: #FFFFFF !important;
         color: #000000 !important;
         box-sizing: border-box !important;
@@ -173,7 +166,7 @@ function ensureThermalPrintStyles() {
         min-height: 0 !important;
         max-height: none !important;
         margin: 0 auto !important;
-        padding: 0.5mm 1mm 6mm 1mm !important;
+        padding: 1.5mm 1mm 4.5mm 1mm !important;
         background: #FFFFFF !important;
         color: #000000 !important;
         box-sizing: border-box !important;
@@ -184,16 +177,14 @@ function ensureThermalPrintStyles() {
         page-break-inside: avoid !important;
         transform: none !important;
       }
+
+      #thermal-print-area * {
+        break-inside: avoid !important;
+        page-break-inside: avoid !important;
+      }
     }
   `;
   document.head.appendChild(styleEl);
-}
-
-function buildBlankLinesTailHtml(linesCount = 5) {
-  const safeCount = Math.max(0, Number(linesCount) || 0);
-  if (safeCount === 0) return '';
-  const rows = Array.from({ length: safeCount }, () => '<div>&#160;</div>').join('');
-  return `<div class="thermal-tail-feed" aria-hidden="true">${rows}</div>`;
 }
 
 function escapeHtml(str) {
@@ -295,7 +286,6 @@ function buildOrderTicketBody(order, cfg) {
       <div>Garantía: ${escapeHtml(order.garantiaTexto || '30 días')}</div>
       <div>Presenta este ticket al recoger</div>
     </div>
-    ${buildBlankLinesTailHtml(5)}
   `;
 }
 
@@ -314,7 +304,6 @@ function buildQrStickerBody(order, cfg) {
       </div>
       <div id="ticket-qr-mount" style="display:inline-block;"></div>
     </div>
-    ${buildBlankLinesTailHtml(5)}
   `;
 }
 
@@ -355,7 +344,6 @@ function buildSaleTicketBody(sale, cfg) {
         </tr>
       </table>
     </div>
-    ${buildBlankLinesTailHtml(5)}
   `;
 }
 
@@ -387,7 +375,6 @@ function buildQuoteTicketBody(quote, cfg) {
         }
       </table>
     </div>
-    ${buildBlankLinesTailHtml(5)}
   `;
 }
 

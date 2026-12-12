@@ -1,8 +1,18 @@
 /**
  * ============================================================================
- * REDONE V5.1 — SERVICIO DE VISTA PREVIA E IMPRESIÓN DE TICKETS TÉRMICOS
+ * REDONE V5.0 — SERVICIO DE VISTA PREVIA E IMPRESIÓN DE TICKETS TÉRMICOS
  * Archivo: js/services/ticketService.js
  * ============================================================================
+ * - Ticket de orden para cliente compacto sin QR (ahorro de papel térmico):
+ *   fecha, cliente, equipo, servicio, anticipo (si aplica) y resto por pagar.
+ *   No expone mano de obra interna ni costos internos del taller.
+ * - Modo QR_STICKER ("Imprimir QR") para imprimir únicamente el QR y folio
+ *   para pegar en la parte trasera del equipo.
+ * - Renglones en blanco al final + 15 puntos centrados para que el contenido
+ *   avance más allá del corte.
+ * - Soporta anchos térmicos de 58mm y 80mm configurables en RedOne.
+ * - Imprime en UNA sola página (1/1) sin hojas en blanco ni duplicados.
+ * - Moneda estricta: Pesos Mexicanos ($0.00 MXN).
  */
 
 import { storageAdapter } from './storageAdapter.js';
@@ -10,45 +20,6 @@ import { formatMXN } from './orderService.js';
 import { renderQRCodeInto } from './qrService.js';
 
 const PRINT_STYLE_ID = 'redone-thermal-print-style-v5';
-const PRINT_PAGE_STYLE_ID = 'redone-thermal-page-size';
-
-const DEFAULT_TEAR_FEED_MM = 16;
-const DEFAULT_QR_TEAR_FEED_MM = 20;
-
-function waitForRender(area) {
-  if (!area) return Promise.resolve();
-  const imgs = Array.from(area.querySelectorAll('img'));
-  return Promise.all(
-    imgs.map((img) =>
-      img.complete
-        ? Promise.resolve()
-        : new Promise((res) => {
-            img.onload = img.onerror = res;
-          })
-    )
-  )
-    .then(() => new Promise((res) => setTimeout(res, 120)))
-    .then(() => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res))));
-}
-
-function applyPageSize(area, widthMode, feedMm) {
-  if (!area || typeof document === 'undefined') return;
-  let el = document.getElementById(PRINT_PAGE_STYLE_ID);
-  if (!el) {
-    el = document.createElement('style');
-    el.id = PRINT_PAGE_STYLE_ID;
-    document.head.appendChild(el);
-  }
-  const paperW = widthMode === '80mm' ? 80 : 58;
-  const extraFeed = Number(feedMm) > 0 ? Number(feedMm) : DEFAULT_TEAR_FEED_MM;
-  const heightMm = Math.ceil((area.scrollHeight * 25.4) / 96) + extraFeed;
-  el.textContent = `@page { size: ${paperW}mm ${heightMm}mm; margin: 0; }`;
-}
-
-function removePageSize() {
-  if (typeof document === 'undefined') return;
-  document.getElementById(PRINT_PAGE_STYLE_ID)?.remove();
-}
 
 function ensureThermalPrintStyles() {
   if (typeof document === 'undefined') return;
@@ -75,23 +46,23 @@ function ensureThermalPrintStyles() {
     .thermal-ticket-sheet.thermal-58mm {
       width: 42mm;
       max-width: 42mm;
-      padding: 1mm 1mm 3.5mm 1mm;
+      padding: 1mm 1mm 5mm 1mm;
       font-size: 9px;
     }
     .thermal-ticket-sheet.thermal-80mm {
       width: 72mm;
       max-width: 72mm;
-      padding: 1.5mm 2mm 4mm 2mm;
+      padding: 2mm 2mm 6mm 2mm;
       font-size: 10.5px;
     }
     .thermal-ticket-sheet .ticket-logo-wrap {
       display: flex;
       justify-content: center;
       align-items: center;
-      margin-bottom: 3px;
+      margin-bottom: 4px;
     }
     .thermal-ticket-sheet .ticket-logo-img {
-      max-height: 28px;
+      max-height: 30px;
       max-width: 100%;
       width: auto;
       height: auto;
@@ -99,7 +70,7 @@ function ensureThermalPrintStyles() {
     }
     .thermal-kv-table {
       width: 100%;
-      table-layout: auto;
+      table-layout: fixed;
       border-collapse: collapse;
     }
     .thermal-kv-table td {
@@ -111,17 +82,12 @@ function ensureThermalPrintStyles() {
       white-space: nowrap;
       padding-left: 4px;
     }
-    #ticket-qr-mount {
-      line-height: 0;
-    }
-    #ticket-qr-mount img,
-    #ticket-qr-mount canvas,
-    #ticket-qr-mount svg {
-      display: block;
-      margin: 0 auto;
-      max-width: 100%;
-      height: auto;
-      image-rendering: pixelated;
+    .thermal-tail-feed {
+      font-size: 9px;
+      line-height: 1.45;
+      color: #000000;
+      text-align: center;
+      user-select: none;
     }
 
     @media print {
@@ -189,7 +155,7 @@ function ensureThermalPrintStyles() {
         min-height: 0 !important;
         max-height: none !important;
         margin: 0 auto !important;
-        padding: 1mm 0.5mm 4mm 0.5mm !important;
+        padding: 0.5mm 0.5mm 6mm 0.5mm !important;
         background: #FFFFFF !important;
         color: #000000 !important;
         box-sizing: border-box !important;
@@ -209,7 +175,7 @@ function ensureThermalPrintStyles() {
         min-height: 0 !important;
         max-height: none !important;
         margin: 0 auto !important;
-        padding: 1.5mm 1mm 4.5mm 1mm !important;
+        padding: 1mm 1mm 8mm 1mm !important;
         background: #FFFFFF !important;
         color: #000000 !important;
         box-sizing: border-box !important;
@@ -220,14 +186,15 @@ function ensureThermalPrintStyles() {
         page-break-inside: avoid !important;
         transform: none !important;
       }
-
-      #thermal-print-area * {
-        break-inside: avoid !important;
-        page-break-inside: avoid !important;
-      }
     }
   `;
   document.head.appendChild(styleEl);
+}
+
+function buildBlankLinesTailHtml(linesCount = 2) {
+  const safeCount = Math.max(1, Number(linesCount) || 1);
+  const rows = Array.from({ length: safeCount }, () => '<div>&#160;</div>').join('');
+  return `<div class="thermal-tail-feed" aria-hidden="true">${rows}<div>...............</div></div>`;
 }
 
 function escapeHtml(str) {
@@ -240,14 +207,13 @@ function escapeHtml(str) {
 
 function formatDateTimeMX(isoString) {
   const dateObj = isoString ? new Date(isoString) : new Date();
-  if (Number.isNaN(dateObj.getTime())) return new Date().toLocaleString('es-MX', { hour12: false });
+  if (Number.isNaN(dateObj.getTime())) return new Date().toLocaleString('es-MX');
   return dateObj.toLocaleString('es-MX', {
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
     hour: '2-digit',
-    minute: '2-digit',
-    hour12: false
+    minute: '2-digit'
   });
 }
 
@@ -256,7 +222,7 @@ function buildCompactHeaderHtml(cfg, titleLabel, folio) {
   const telefono = cfg.workshop?.telefono || '';
 
   return `
-    <div style="text-align:center;border-bottom:1px dashed #000;padding-bottom:3px;margin-bottom:3px;">
+    <div style="text-align:center;border-bottom:1px dashed #000;padding-bottom:4px;margin-bottom:4px;">
       <div class="ticket-logo-wrap" style="margin-bottom:2px;">
         <img
           src="assets/logo-light.png"
@@ -276,6 +242,11 @@ function buildCompactHeaderHtml(cfg, titleLabel, folio) {
   `;
 }
 
+/**
+ * Ticket compacto para cliente (sin QR y sin mano de obra interna):
+ * Fecha, a nombre de quién, equipo, qué se le va a hacer,
+ * anticipo (si hay) y resto por pagar.
+ */
 function buildOrderTicketBody(order, cfg) {
   const costoRef = Math.max(0, Number(order.costoRefaccion) || 0);
   const manoObra = Math.max(0, Number(order.manoObra) || 0);
@@ -293,14 +264,14 @@ function buildOrderTicketBody(order, cfg) {
   return `
     ${buildCompactHeaderHtml(cfg, 'TICKET CLIENTE', order.folio)}
 
-    <div style="font-size:9px;line-height:1.25;border-bottom:1px dashed #000;padding-bottom:3px;margin-bottom:3px;">
+    <div style="font-size:9px;line-height:1.3;border-bottom:1px dashed #000;padding-bottom:4px;margin-bottom:4px;">
       <div><strong>Fecha:</strong> ${escapeHtml(formatDateTimeMX(order.createdAt))}</div>
       <div><strong>Cliente:</strong> ${escapeHtml(order.clienteNombre || 'Cliente')}</div>
       <div><strong>Equipo:</strong> ${escapeHtml(order.equipoCompleto || 'Equipo')}</div>
       <div><strong>Servicio:</strong> ${escapeHtml(order.servicioSolicitado || 'Reparación')}</div>
     </div>
 
-    <div style="font-size:9px;line-height:1.3;border-bottom:1px dashed #000;padding-bottom:3px;margin-bottom:3px;">
+    <div style="font-size:9px;line-height:1.35;border-bottom:1px dashed #000;padding-bottom:4px;margin-bottom:4px;">
       <table class="thermal-kv-table">
         ${
           hasAdvance
@@ -315,32 +286,36 @@ function buildOrderTicketBody(order, cfg) {
         <tr>
           <td><strong>Resto por pagar:</strong></td>
           <td class="thermal-kv-val">
-            <strong>${escapeHtml(formatMXN(restoPorPagar))}</strong>
-            ${isPaidFull ? '<br><span style="font-size:8px;">(Pagado)</span>' : ''}
+            <strong>${escapeHtml(formatMXN(restoPorPagar))}${isPaidFull ? ' (Pagado)' : ''}</strong>
           </td>
         </tr>
       </table>
     </div>
 
-    <div style="text-align:center;font-size:8px;line-height:1.2;">
+    <div style="text-align:center;font-size:8px;line-height:1.25;">
       <div>Garantía: ${escapeHtml(order.garantiaTexto || '30 días')}</div>
       <div>Presenta este ticket al recoger</div>
     </div>
+    ${buildBlankLinesTailHtml(2)}
   `;
 }
 
+/**
+ * Etiqueta mínima solo con QR para pegar en la parte trasera del equipo
+ */
 function buildQrStickerBody(order, cfg) {
   const workshopName = cfg.workshop?.nombre || 'RedOne';
   return `
-    <div style="text-align:center;padding:1px 0;">
+    <div style="text-align:center;padding:2px 0;">
       <div style="font-size:8.5px;font-weight:900;color:#000;">
         ${escapeHtml(workshopName)} · ${escapeHtml(order.folio || '')}
       </div>
-      <div style="font-size:8px;color:#000;margin-bottom:2px;">
+      <div style="font-size:8px;color:#000;margin-bottom:3px;">
         ${escapeHtml(order.equipoCompleto || 'Equipo')}
       </div>
       <div id="ticket-qr-mount" style="display:inline-block;"></div>
     </div>
+    ${buildBlankLinesTailHtml(2)}
   `;
 }
 
@@ -364,18 +339,16 @@ function buildSaleTicketBody(sale, cfg) {
 
   return `
     ${buildCompactHeaderHtml(cfg, 'NOTA DE VENTA', sale.folio)}
-    <div style="font-size:8.5px;line-height:1.25;border-bottom:1px dashed #000;padding-bottom:3px;margin-bottom:3px;">
+    <div style="font-size:8.5px;line-height:1.3;border-bottom:1px dashed #000;padding-bottom:3px;margin-bottom:4px;">
       <div><strong>Fecha:</strong> ${escapeHtml(formatDateTimeMX(sale.fecha || sale.createdAt))}</div>
       <div><strong>Cliente:</strong> ${escapeHtml(sale.clienteNombre || 'Público General')}</div>
     </div>
-    <div style="margin-bottom:3px;">${rowsHtml}</div>
+    <div style="margin-bottom:4px;">${rowsHtml}</div>
     <div style="font-size:9px;border-top:1px solid #000;padding-top:3px;">
       <table class="thermal-kv-table">
         <tr>
           <td><strong>Resto por pagar:</strong></td>
-          <td class="thermal-kv-val">
-            <strong>${escapeHtml(formatMXN(0))}</strong><br><span style="font-size:8px;">(Pagado)</span>
-          </td>
+          <td class="thermal-kv-val"><strong>${escapeHtml(formatMXN(0))} (Pagado)</strong></td>
         </tr>
         <tr>
           <td>Total pagado:</td>
@@ -383,28 +356,20 @@ function buildSaleTicketBody(sale, cfg) {
         </tr>
       </table>
     </div>
-  `;
-}
-
-function buildFeedTailHtml() {
-  return `
-    <div aria-hidden="true" style="text-align:center;font-size:9px;line-height:1.2;color:#000;">
-      <div>&nbsp;</div>
-      <div>..........</div>
-    </div>
+    ${buildBlankLinesTailHtml(2)}
   `;
 }
 
 function buildQuoteTicketBody(quote, cfg) {
   return `
     ${buildCompactHeaderHtml(cfg, 'COTIZACIÓN', quote.folio)}
-    <div style="font-size:8.5px;line-height:1.25;border-bottom:1px dashed #000;padding-bottom:3px;margin-bottom:3px;">
+    <div style="font-size:8.5px;line-height:1.3;border-bottom:1px dashed #000;padding-bottom:4px;margin-bottom:4px;">
       <div><strong>Fecha:</strong> ${escapeHtml(formatDateTimeMX(quote.createdAt))}</div>
       <div><strong>Cliente:</strong> ${escapeHtml(quote.clienteNombre || 'Cliente')}</div>
       <div><strong>Equipo:</strong> ${escapeHtml(quote.equipo || '')}</div>
       <div><strong>Servicio:</strong> ${escapeHtml(quote.servicio || 'Reparación')}</div>
     </div>
-    <div style="font-size:9px;line-height:1.3;">
+    <div style="font-size:9px;line-height:1.35;">
       <table class="thermal-kv-table">
         ${
           Number(quote.totalIncell) > 0
@@ -423,9 +388,15 @@ function buildQuoteTicketBody(quote, cfg) {
         }
       </table>
     </div>
+    ${buildBlankLinesTailHtml(2)}
   `;
 }
 
+/**
+ * Abre el modal global de vista previa e impresión de ticket térmico
+ * @param {'ORDER'|'QR_STICKER'|'SALE'|'QUOTE'|'ALLY_BACK'} type
+ * @param {Object} data
+ */
 export function openThermalTicketModal(type, data) {
   ensureThermalPrintStyles();
   const root = document.getElementById('ticket-modal-root');
@@ -455,8 +426,6 @@ export function openThermalTicketModal(type, data) {
     qrPayload = '';
     modalTitle = `Cotización · ${data.folio || ''}`;
   }
-
-  innerTicketHtml += buildFeedTailHtml();
 
   root.innerHTML = `
     <div
@@ -524,7 +493,6 @@ export function openThermalTicketModal(type, data) {
   };
 
   const closeModal = () => {
-    removePageSize();
     root.innerHTML = '';
   };
 
@@ -536,13 +504,7 @@ export function openThermalTicketModal(type, data) {
     if (e.target.id === 'ticket-modal-backdrop') closeModal();
   });
 
-  root.querySelector('#btn-ticket-print-now')?.addEventListener('click', async () => {
-    await waitForRender(printArea);
-    const isQrTicket = type === 'QR_STICKER' || type === 'ALLY_BACK';
-    const feedMm = isQrTicket
-      ? Number(cfg.workshop?.qrFeedMm) || DEFAULT_QR_TEAR_FEED_MM
-      : Number(cfg.workshop?.ticketFeedMm) || DEFAULT_TEAR_FEED_MM;
-    applyPageSize(printArea, widthMode, feedMm);
+  root.querySelector('#btn-ticket-print-now')?.addEventListener('click', () => {
     window.print();
   });
 }

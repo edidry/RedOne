@@ -243,7 +243,7 @@ function buildFeedTailHtml(blankLinesCount = 4) {
   return `
     <div aria-hidden="true" style="text-align:center;font-size:9px;line-height:1.2;color:#000;">
       ${rows}
-      <div>.</div>
+      <div>....................</div>
     </div>
   `;
 }

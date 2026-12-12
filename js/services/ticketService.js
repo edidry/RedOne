@@ -13,7 +13,7 @@ const PRINT_STYLE_ID = 'redone-thermal-print-style-v5';
 const PRINT_PAGE_STYLE_ID = 'redone-thermal-page-size';
 
 const DEFAULT_TEAR_FEED_MM = 16;
-const DEFAULT_QR_TEAR_FEED_MM = 22;
+const DEFAULT_QR_TEAR_FEED_MM = 20;
 
 function waitForRender(area) {
   if (!area) return Promise.resolve();

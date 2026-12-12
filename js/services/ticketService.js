@@ -31,6 +31,13 @@ const PRINT_PAGE_STYLE_ID = 'redone-thermal-page-size';
  */
 const DEFAULT_TEAR_FEED_MM = 16;
 
+/**
+ * Avance extra para la etiqueta QR (el QR queda al final del ticket, así que
+ * necesita un poco más de papel para salir completo).
+ * También se puede cambiar desde la configuración: cfg.workshop.qrFeedMm
+ */
+const DEFAULT_QR_TEAR_FEED_MM = 22;
+
 /* ----------------------------------------------------------------------------
  * Utilidades de impresión (alto de página dinámico)
  * -------------------------------------------------------------------------- */
@@ -426,6 +433,19 @@ function buildSaleTicketBody(sale, cfg) {
   `;
 }
 
+/**
+ * Cola del ticket: una línea en blanco y una línea de 10 puntos.
+ * Solo sirve para que la impresora avance el papel y el ticket salga completo.
+ */
+function buildFeedTailHtml() {
+  return `
+    <div aria-hidden="true" style="text-align:center;font-size:9px;line-height:1.2;color:#000;">
+      <div>&nbsp;</div>
+      <div>..........</div>
+    </div>
+  `;
+}
+
 function buildQuoteTicketBody(quote, cfg) {
   return `
     ${buildCompactHeaderHtml(cfg, 'COTIZACIÓN', quote.folio)}
@@ -491,6 +511,9 @@ export function openThermalTicketModal(type, data) {
     qrPayload = '';
     modalTitle = `Cotización · ${data.folio || ''}`;
   }
+
+  // Línea en blanco + 10 puntos al final de todos los tickets (para que salga completo)
+  innerTicketHtml += buildFeedTailHtml();
 
   root.innerHTML = `
     <div
@@ -572,7 +595,11 @@ export function openThermalTicketModal(type, data) {
 
   root.querySelector('#btn-ticket-print-now')?.addEventListener('click', async () => {
     await waitForRender(printArea);
-    applyPageSize(printArea, widthMode, cfg.workshop?.ticketFeedMm);
+    const isQrTicket = type === 'QR_STICKER' || type === 'ALLY_BACK';
+    const feedMm = isQrTicket
+      ? Number(cfg.workshop?.qrFeedMm) || DEFAULT_QR_TEAR_FEED_MM
+      : Number(cfg.workshop?.ticketFeedMm) || DEFAULT_TEAR_FEED_MM;
+    applyPageSize(printArea, widthMode, feedMm);
     window.print();
   });
 }

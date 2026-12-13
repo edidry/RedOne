@@ -3,9 +3,6 @@
  * REDONE V5.0 — CÁLCULOS, GARANTÍA Y MENSAJES DEL COTIZADOR (MXN)
  * Archivo: js/modules/cotizador/calculosCotizador.js
  * ============================================================================
- * - Centraliza el redondeo en MXN, la evaluación confidencial de garantía
- *   según el descuento aplicado, el cálculo de opciones/combos/extras/utilidad
- *   y la construcción del mensaje seguro para enviar al cliente por WhatsApp.
  */
 
 import { formatMXN, interpolateTemplate } from '../../services/orderService.js';
@@ -16,12 +13,6 @@ export function redondearMXN(valor) {
   return Math.round(num * 100) / 100;
 }
 
-/**
- * Regla confidencial de garantía según descuento general aplicado:
- * - 0% a 19%: 100% de garantía.
- * - >= 20%: "A partir de este momento solo cuenta con el 50% de garantía".
- * Nunca incluye el porcentaje de descuento en el texto visible/enviable al cliente.
- */
 export function evaluarGarantiaConfidencial(descuentoPct) {
   const pct = Math.max(0, Number(descuentoPct) || 0);
 
@@ -55,15 +46,31 @@ export function calcularEstadoCotizacion({
   fundPctGeneral,
   discountPct,
   extrasList,
-  deliveryTimes
+  deliveryTimes,
+  quoteValues = {}
 }) {
   const clienteNombre =
-    String(container.querySelector('#cot-client-name')?.value || '').trim() || 'Cliente';
-  const clienteTelefono = String(container.querySelector('#cot-client-phone')?.value || '').trim();
-  const marca = String(container.querySelector('#cot-brand')?.value || '').trim();
-  const modelo = String(container.querySelector('#cot-model')?.value || '').trim();
+    String(
+      quoteValues.clienteNombre ??
+        container?.querySelector('#cot-client-name')?.value ??
+        ''
+    ).trim() || 'Cliente';
+  const clienteTelefono = String(
+    quoteValues.clienteTelefono ??
+      container?.querySelector('#cot-client-phone')?.value ??
+      ''
+  ).trim();
+  const marca = String(
+    quoteValues.marca ?? container?.querySelector('#cot-brand')?.value ?? ''
+  ).trim();
+  const modelo = String(
+    quoteValues.modelo ?? container?.querySelector('#cot-model')?.value ?? ''
+  ).trim();
   const equipo = `${marca} ${modelo}`.trim() || 'Equipo por confirmar';
-  const tiempoEntrega = container.querySelector('#cot-delivery-time')?.value || deliveryTimes[0];
+  const tiempoEntrega =
+    quoteValues.tiempoEntrega ??
+    container?.querySelector('#cot-delivery-time')?.value ??
+    deliveryTimes[0];
 
   const clampedDiscount = Math.max(0, Math.min(100, Number(discountPct) || 0));
   const factorDescuento = clampedDiscount / 100;
@@ -97,17 +104,27 @@ export function calcularEstadoCotizacion({
   const utilidadExtras = redondearMXN(totalExtras - extrasCostoTotal);
 
   if (activeCategory === 'CELULARES') {
-    const manoObra = redondearMXN(container.querySelector('#cot-labor')?.value || 0);
     const tierObj =
       typeof getSelectedTierObject === 'function'
         ? getSelectedTierObject()
         : (platformCatalog[selectedPlatform] || platformCatalog.ANDROID).tiers[0];
 
-    const costoIncell = redondearMXN(container.querySelector('#cot-cost-incell')?.value || 0);
+    const manoObra = redondearMXN(
+      quoteValues.manoObraCelular ??
+        container?.querySelector('#cot-labor')?.value ??
+        tierObj?.labor ??
+        0
+    );
+
+    const costoIncell = redondearMXN(
+      quoteValues.costoIncell ?? container?.querySelector('#cot-cost-incell')?.value ?? 0
+    );
     const fondoIncellMonto = redondearMXN(costoIncell * (fundPctIncell / 100));
     const brutoIncell = costoIncell > 0 ? redondearMXN(costoIncell + fondoIncellMonto + manoObra) : 0;
 
-    const costoOled = redondearMXN(container.querySelector('#cot-cost-oled')?.value || 0);
+    const costoOled = redondearMXN(
+      quoteValues.costoOled ?? container?.querySelector('#cot-cost-oled')?.value ?? 0
+    );
     const fondoOledMonto = redondearMXN(costoOled * (fundPctOled / 100));
     const brutoOled = costoOled > 0 ? redondearMXN(costoOled + fondoOledMonto + manoObra) : 0;
 
@@ -174,10 +191,22 @@ export function calcularEstadoCotizacion({
     };
   }
 
-  const servicioPrincipal = String(container.querySelector('#cot-gen-service')?.value || '').trim();
-  const costoServicioPrincipal = redondearMXN(container.querySelector('#cot-gen-cost')?.value || 0);
+  const servicioPrincipal = String(
+    quoteValues.servicioPrincipal ??
+      container?.querySelector('#cot-gen-service')?.value ??
+      ''
+  ).trim();
+  const costoServicioPrincipal = redondearMXN(
+    quoteValues.costoServicioPrincipal ??
+      container?.querySelector('#cot-gen-cost')?.value ??
+      0
+  );
   const fondoGeneralMonto = redondearMXN(costoServicioPrincipal * (fundPctGeneral / 100));
-  const manoObraPrincipal = redondearMXN(container.querySelector('#cot-gen-labor')?.value || 0);
+  const manoObraPrincipal = redondearMXN(
+    quoteValues.manoObraPrincipal ??
+      container?.querySelector('#cot-gen-labor')?.value ??
+      0
+  );
   const brutoPrincipal =
     servicioPrincipal !== '' || costoServicioPrincipal > 0 || manoObraPrincipal > 0
       ? redondearMXN(costoServicioPrincipal + fondoGeneralMonto + manoObraPrincipal)

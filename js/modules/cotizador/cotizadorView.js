@@ -3,17 +3,6 @@
  * REDONE V5.0 — COTIZADOR MULTICATEGORÍA DE TALLER (MXN)
  * Archivo: js/modules/cotizador/cotizadorView.js
  * ============================================================================
- * - Orquestador principal de la vista del Cotizador:
- *   • Importa catálogos y tarifas desde ./catalogoCotizador.js
- *   • Importa fórmulas, garantía confidencial y WhatsApp desde ./calculosCotizador.js
- *   • Importa renderizadores de tarjetas y acordeones desde ./renderizadoresCotizador.js
- *   • Importa guardado, ticket térmico y envío a recepción desde ./accionesCotizador.js
- * - Tarjetas desplegadas por defecto en Celulares:
- *   • 1. Tipo de Equipo
- *   • Plataforma y Gama (Mano de Obra)
- *   • Resumen Final y Pasar a Recepción
- * - Mantiene el botón flotante de Inventario Rápido usando Precio Público
- *   (sin descontar aquí; se descuenta al guardar la orden en Recepción).
  */
 
 import { registerRoute } from '../../core/router.js';
@@ -76,7 +65,7 @@ export async function renderCotizadorView(container, session) {
   let savedQuotes = await storageAdapter.getAll(STORES.QUOTES);
   savedQuotes.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
 
-  let activeCategory = 'CELULARES'; // 'CELULARES' | 'LAPTOPS_PC' | 'IMPRESORAS' | 'OTROS'
+  let activeCategory = 'CELULARES';
   let selectedPlatform = 'ANDROID';
   let selectedTierId = 'AND_ENTRADA';
   let fundPctIncell = 20;
@@ -85,6 +74,21 @@ export async function renderCotizadorView(container, session) {
   let discountPct = 0;
   let extrasList = [];
   let selectedQuoteInventoryIds = [];
+
+  // Estado persistente de montos y campos para que cambiar entre Modo Mostrador y Admin nunca borre valores
+  const quoteValues = {
+    clienteNombre: '',
+    clienteTelefono: '',
+    marca: '',
+    modelo: '',
+    tiempoEntrega: deliveryTimes[0] || 'Mismo día (2 a 4 horas)',
+    manoObraCelular: platformCatalog.ANDROID.tiers[0].labor,
+    costoIncell: 0,
+    costoOled: 0,
+    servicioPrincipal: '',
+    costoServicioPrincipal: 0,
+    manoObraPrincipal: 0
+  };
 
   const addQuoteInventoryId = (invId) => {
     const cleanId = String(invId || '').trim();
@@ -106,7 +110,6 @@ export async function renderCotizadorView(container, session) {
     'historial'
   ];
 
-  // Desplegadas por defecto: "tipo", "plataforma" y "resumen"
   const collapsedSections = new Set([
     'cliente',
     'equipo',
@@ -150,7 +153,8 @@ export async function renderCotizadorView(container, session) {
       fundPctGeneral,
       discountPct,
       extrasList,
-      deliveryTimes
+      deliveryTimes,
+      quoteValues
     });
 
     const mappedExtras = baseState.extras.map((ex, idx) => ({
@@ -200,7 +204,12 @@ export async function renderCotizadorView(container, session) {
         container,
         activeCategory,
         fundPctGeneral,
-        onAfterApplyPreset: recalculateUI
+        onAfterApplyPreset: ({ label, costo, manoObra }) => {
+          if (label !== undefined) quoteValues.servicioPrincipal = label;
+          if (costo !== undefined) quoteValues.costoServicioPrincipal = redondearMXN(costo);
+          if (manoObra !== undefined) quoteValues.manoObraPrincipal = redondearMXN(manoObra);
+          recalculateUI();
+        }
       });
     }
   };
@@ -229,7 +238,8 @@ export async function renderCotizadorView(container, session) {
         selectedPlatform = newPlat;
         const firstTier = platformCatalog[selectedPlatform].tiers[0];
         selectedTierId = firstTier.id;
-        if (laborInput) laborInput.value = firstTier.labor;
+        quoteValues.manoObraCelular = redondearMXN(firstTier.labor);
+        if (laborInput) laborInput.value = quoteValues.manoObraCelular;
         refreshPlatformAndTierCards();
         recalculateUI();
       },
@@ -238,7 +248,8 @@ export async function renderCotizadorView(container, session) {
         const tierFound = currentPlat.tiers.find((t) => t.id === newTierId);
         if (!tierFound) return;
         selectedTierId = tierFound.id;
-        if (laborInput) laborInput.value = tierFound.labor;
+        quoteValues.manoObraCelular = redondearMXN(tierFound.labor);
+        if (laborInput) laborInput.value = quoteValues.manoObraCelular;
         refreshPlatformAndTierCards();
         recalculateUI();
       }
@@ -285,8 +296,8 @@ export async function renderCotizadorView(container, session) {
     }
 
     if (sumCliente) {
-      const rawName = String(container.querySelector('#cot-client-name')?.value || '').trim();
-      const rawPhone = String(container.querySelector('#cot-client-phone')?.value || '').trim();
+      const rawName = String(quoteValues.clienteNombre || '').trim();
+      const rawPhone = String(quoteValues.clienteTelefono || '').trim();
       sumCliente.textContent = rawName || rawPhone || 'Sin datos';
     }
 
@@ -564,12 +575,12 @@ export async function renderCotizadorView(container, session) {
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div class="form-group">
               <label for="cot-client-name" class="form-label"><span>Nombre del Cliente</span></label>
-              <input type="text" id="cot-client-name" placeholder="Ej. Carlos Hernández" class="form-input" />
+              <input type="text" id="cot-client-name" value="${escaparHtml(quoteValues.clienteNombre)}" placeholder="Ej. Carlos Hernández" class="form-input" />
             </div>
 
             <div class="form-group">
               <label for="cot-client-phone" class="form-label"><span>WhatsApp (10 dígitos)</span></label>
-              <input type="tel" id="cot-client-phone" inputmode="tel" placeholder="Ej. 7721234567" class="form-input form-input-mono" />
+              <input type="tel" id="cot-client-phone" value="${escaparHtml(quoteValues.clienteTelefono)}" inputmode="tel" placeholder="Ej. 7721234567" class="form-input form-input-mono" />
             </div>
           </div>
         </div>
@@ -591,18 +602,23 @@ export async function renderCotizadorView(container, session) {
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div class="form-group">
               <label for="cot-brand" class="form-label"><span>Marca</span></label>
-              <input type="text" id="cot-brand" placeholder="Ej. Samsung, Motorola, Apple" class="form-input" />
+              <input type="text" id="cot-brand" value="${escaparHtml(quoteValues.marca)}" placeholder="Ej. Samsung, Motorola, Apple" class="form-input" />
             </div>
 
             <div class="form-group">
               <label for="cot-model" class="form-label"><span>Modelo</span></label>
-              <input type="text" id="cot-model" placeholder="Ej. Galaxy A54 / iPhone 14 Pro" class="form-input" />
+              <input type="text" id="cot-model" value="${escaparHtml(quoteValues.modelo)}" placeholder="Ej. Galaxy A54 / iPhone 14 Pro" class="form-input" />
             </div>
 
             <div class="form-group sm:col-span-2">
               <label for="cot-delivery-time" class="form-label"><span>Tiempo Estimado de Entrega</span></label>
               <select id="cot-delivery-time" class="form-select">
-                ${deliveryTimes.map((dt) => `<option value="${escaparHtml(dt)}">${escaparHtml(dt)}</option>`).join('')}
+                ${deliveryTimes
+                  .map(
+                    (dt) =>
+                      `<option value="${escaparHtml(dt)}" ${dt === quoteValues.tiempoEntrega ? 'selected' : ''}>${escaparHtml(dt)}</option>`
+                  )
+                  .join('')}
               </select>
             </div>
           </div>
@@ -643,7 +659,7 @@ export async function renderCotizadorView(container, session) {
               id="cot-labor"
               min="0"
               step="1"
-              value="${platformCatalog.ANDROID.tiers[0].labor}"
+              value="${quoteValues.manoObraCelular}"
               class="form-input form-input-mono font-bold"
             />
           </div>
@@ -680,12 +696,13 @@ export async function renderCotizadorView(container, session) {
                       id="cot-cost-incell"
                       min="0"
                       step="1"
+                      value="${quoteValues.costoIncell > 0 ? quoteValues.costoIncell : ''}"
                       placeholder="0.00"
                       class="form-input form-input-mono"
                     />
                   </div>
                 `
-                  : `<input type="hidden" id="cot-cost-incell" value="0" />`
+                  : `<input type="hidden" id="cot-cost-incell" value="${quoteValues.costoIncell}" />`
               }
 
               <div class="space-y-1.5">
@@ -729,12 +746,13 @@ export async function renderCotizadorView(container, session) {
                       id="cot-cost-oled"
                       min="0"
                       step="1"
+                      value="${quoteValues.costoOled > 0 ? quoteValues.costoOled : ''}"
                       placeholder="0.00"
                       class="form-input form-input-mono"
                     />
                   </div>
                 `
-                  : `<input type="hidden" id="cot-cost-oled" value="0" />`
+                  : `<input type="hidden" id="cot-cost-oled" value="${quoteValues.costoOled}" />`
               }
 
               <div class="space-y-1.5">
@@ -779,6 +797,7 @@ export async function renderCotizadorView(container, session) {
                 <input
                   type="text"
                   id="cot-gen-service"
+                  value="${escaparHtml(quoteValues.servicioPrincipal)}"
                   placeholder="Ej. Mantenimiento preventivo, Reset almohadillas, Cambio joystick..."
                   class="form-input"
                 />
@@ -794,13 +813,13 @@ export async function renderCotizadorView(container, session) {
                       id="cot-gen-cost"
                       min="0"
                       step="1"
-                      value="0"
+                      value="${quoteValues.costoServicioPrincipal}"
                       placeholder="0.00"
                       class="form-input form-input-mono"
                     />
                   </div>
                 `
-                  : `<input type="hidden" id="cot-gen-cost" value="0" />`
+                  : `<input type="hidden" id="cot-gen-cost" value="${quoteValues.costoServicioPrincipal}" />`
               }
 
               <div class="${showInternalCosts ? 'sm:col-span-3' : 'sm:col-span-4'} form-group">
@@ -810,7 +829,7 @@ export async function renderCotizadorView(container, session) {
                   id="cot-gen-labor"
                   min="0"
                   step="1"
-                  value="0"
+                  value="${quoteValues.manoObraPrincipal}"
                   placeholder="0.00"
                   class="form-input form-input-mono font-bold"
                 />
@@ -1020,8 +1039,11 @@ export async function renderCotizadorView(container, session) {
   const laborInput = container.querySelector('#cot-labor');
 
   const checkAutoApplePlatform = () => {
+    quoteValues.marca = String(brandInput?.value || '').trim();
+    quoteValues.modelo = String(modelInput?.value || '').trim();
+
     if (activeCategory === 'CELULARES') {
-      const fullText = `${brandInput?.value || ''} ${modelInput?.value || ''}`.toLowerCase();
+      const fullText = `${quoteValues.marca} ${quoteValues.modelo}`.toLowerCase();
       if (
         (fullText.includes('iphone') ||
           fullText.includes('apple') ||
@@ -1031,7 +1053,8 @@ export async function renderCotizadorView(container, session) {
         selectedPlatform = 'APPLE';
         const defaultIosTier = platformCatalog.APPLE.tiers[0];
         selectedTierId = defaultIosTier.id;
-        if (laborInput) laborInput.value = defaultIosTier.labor;
+        quoteValues.manoObraCelular = redondearMXN(defaultIosTier.labor);
+        if (laborInput) laborInput.value = quoteValues.manoObraCelular;
         refreshPlatformAndTierCards();
       }
     }
@@ -1041,16 +1064,50 @@ export async function renderCotizadorView(container, session) {
   brandInput?.addEventListener('input', checkAutoApplePlatform);
   modelInput?.addEventListener('input', checkAutoApplePlatform);
 
-  container.querySelector('#cot-client-name')?.addEventListener('input', recalculateUI);
-  container.querySelector('#cot-client-phone')?.addEventListener('input', recalculateUI);
-  container.querySelector('#cot-delivery-time')?.addEventListener('change', recalculateUI);
-  laborInput?.addEventListener('input', recalculateUI);
-  container.querySelector('#cot-cost-incell')?.addEventListener('input', recalculateUI);
-  container.querySelector('#cot-cost-oled')?.addEventListener('input', recalculateUI);
+  container.querySelector('#cot-client-name')?.addEventListener('input', (e) => {
+    quoteValues.clienteNombre = e.target.value;
+    recalculateUI();
+  });
 
-  container.querySelector('#cot-gen-service')?.addEventListener('input', recalculateUI);
-  container.querySelector('#cot-gen-cost')?.addEventListener('input', recalculateUI);
-  container.querySelector('#cot-gen-labor')?.addEventListener('input', recalculateUI);
+  container.querySelector('#cot-client-phone')?.addEventListener('input', (e) => {
+    quoteValues.clienteTelefono = e.target.value;
+    recalculateUI();
+  });
+
+  container.querySelector('#cot-delivery-time')?.addEventListener('change', (e) => {
+    quoteValues.tiempoEntrega = e.target.value;
+    recalculateUI();
+  });
+
+  laborInput?.addEventListener('input', (e) => {
+    quoteValues.manoObraCelular = redondearMXN(e.target.value);
+    recalculateUI();
+  });
+
+  container.querySelector('#cot-cost-incell')?.addEventListener('input', (e) => {
+    quoteValues.costoIncell = redondearMXN(e.target.value);
+    recalculateUI();
+  });
+
+  container.querySelector('#cot-cost-oled')?.addEventListener('input', (e) => {
+    quoteValues.costoOled = redondearMXN(e.target.value);
+    recalculateUI();
+  });
+
+  container.querySelector('#cot-gen-service')?.addEventListener('input', (e) => {
+    quoteValues.servicioPrincipal = e.target.value;
+    recalculateUI();
+  });
+
+  container.querySelector('#cot-gen-cost')?.addEventListener('input', (e) => {
+    quoteValues.costoServicioPrincipal = redondearMXN(e.target.value);
+    recalculateUI();
+  });
+
+  container.querySelector('#cot-gen-labor')?.addEventListener('input', (e) => {
+    quoteValues.manoObraPrincipal = redondearMXN(e.target.value);
+    recalculateUI();
+  });
 
   container.querySelectorAll('[data-fund-incell]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -1089,7 +1146,12 @@ export async function renderCotizadorView(container, session) {
           container,
           activeCategory,
           fundPctGeneral,
-          onAfterApplyPreset: recalculateUI
+          onAfterApplyPreset: ({ label, costo, manoObra }) => {
+            if (label !== undefined) quoteValues.servicioPrincipal = label;
+            if (costo !== undefined) quoteValues.costoServicioPrincipal = redondearMXN(costo);
+            if (manoObra !== undefined) quoteValues.manoObraPrincipal = redondearMXN(manoObra);
+            recalculateUI();
+          }
         });
       }
       recalculateUI();
@@ -1181,9 +1243,11 @@ export async function renderCotizadorView(container, session) {
       if (activeCategory === 'CELULARES' && (part.kind === 'OLED' || part.kind === 'INCELL')) {
         setSectionCollapsed('opciones', false);
         if (part.kind === 'OLED') {
+          quoteValues.costoOled = publicPrice;
           const oledInp = container.querySelector('#cot-cost-oled');
           if (oledInp) oledInp.value = publicPrice;
         } else {
+          quoteValues.costoIncell = publicPrice;
           const incellInp = container.querySelector('#cot-cost-incell');
           if (incellInp) incellInp.value = publicPrice;
         }
@@ -1200,7 +1264,11 @@ export async function renderCotizadorView(container, session) {
         setSectionCollapsed('opciones', false);
         const srvInp = container.querySelector('#cot-gen-service');
         const costInp = container.querySelector('#cot-gen-cost');
-        if (srvInp && !srvInp.value.trim()) srvInp.value = part.nombre;
+        if (!quoteValues.servicioPrincipal.trim()) {
+          quoteValues.servicioPrincipal = part.nombre;
+          if (srvInp) srvInp.value = part.nombre;
+        }
+        quoteValues.costoServicioPrincipal = publicPrice;
         if (costInp) costInp.value = publicPrice;
         addQuoteInventoryId(part.id);
         recalculateUI();

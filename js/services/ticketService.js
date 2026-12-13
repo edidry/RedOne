@@ -8,7 +8,7 @@
  *   No expone mano de obra interna ni costos internos del taller.
  * - Modo QR_STICKER ("Imprimir QR") para imprimir únicamente el QR y folio
  *   para pegar en la parte trasera del equipo.
- * - Renglones en blanco al final para que el contenido avance más allá del corte.
+ * - 4 renglones en blanco al final + 5.ª línea con 20 puntos centrados.
  * - Soporta anchos térmicos de 58mm y 80mm configurables en RedOne.
  * - Imprime en UNA sola página (1/1) sin hojas en blanco ni duplicados.
  * - Moneda estricta: Pesos Mexicanos ($0.00 MXN).
@@ -18,16 +18,20 @@ import { storageAdapter } from './storageAdapter.js';
 import { formatMXN } from './orderService.js';
 import { renderQRCodeInto } from './qrService.js';
 
-const PRINT_STYLE_ID = 'redone-thermal-print-style-v5';
+const PRINT_STYLE_ID = 'redone-thermal-print-style-v7';
 
 function ensureThermalPrintStyles() {
   if (typeof document === 'undefined') return;
-  ['redone-thermal-print-style-v2', 'redone-thermal-print-style-v3', 'redone-thermal-print-style-v4'].forEach(
-    (oldId) => {
-      const oldEl = document.getElementById(oldId);
-      if (oldEl) oldEl.remove();
-    }
-  );
+  [
+    'redone-thermal-print-style-v2',
+    'redone-thermal-print-style-v3',
+    'redone-thermal-print-style-v4',
+    'redone-thermal-print-style-v5',
+    'redone-thermal-print-style-v6'
+  ].forEach((oldId) => {
+    const oldEl = document.getElementById(oldId);
+    if (oldEl) oldEl.remove();
+  });
   if (document.getElementById(PRINT_STYLE_ID)) return;
 
   const styleEl = document.createElement('style');
@@ -45,13 +49,13 @@ function ensureThermalPrintStyles() {
     .thermal-ticket-sheet.thermal-58mm {
       width: 42mm;
       max-width: 42mm;
-      padding: 1mm 1mm 5mm 1mm;
+      padding: 1mm 1mm 2mm 1mm;
       font-size: 9px;
     }
     .thermal-ticket-sheet.thermal-80mm {
       width: 72mm;
       max-width: 72mm;
-      padding: 2mm 2mm 6mm 2mm;
+      padding: 2mm 2mm 3mm 2mm;
       font-size: 10.5px;
     }
     .thermal-ticket-sheet .ticket-logo-wrap {
@@ -81,9 +85,21 @@ function ensureThermalPrintStyles() {
       white-space: nowrap;
       padding-left: 4px;
     }
+    #ticket-qr-mount {
+      line-height: 0;
+    }
+    #ticket-qr-mount img,
+    #ticket-qr-mount canvas,
+    #ticket-qr-mount svg {
+      display: block;
+      margin: 0 auto;
+      image-rendering: pixelated;
+      image-rendering: crisp-edges;
+    }
     .thermal-tail-feed {
       font-size: 9px;
       line-height: 1.45;
+      text-align: center;
       color: #000000;
       user-select: none;
     }
@@ -153,7 +169,7 @@ function ensureThermalPrintStyles() {
         min-height: 0 !important;
         max-height: none !important;
         margin: 0 auto !important;
-        padding: 0.5mm 0.5mm 6mm 0.5mm !important;
+        padding: 0.5mm 0.5mm 2mm 0.5mm !important;
         background: #FFFFFF !important;
         color: #000000 !important;
         box-sizing: border-box !important;
@@ -173,7 +189,7 @@ function ensureThermalPrintStyles() {
         min-height: 0 !important;
         max-height: none !important;
         margin: 0 auto !important;
-        padding: 1mm 1mm 8mm 1mm !important;
+        padding: 1mm 1mm 3mm 1mm !important;
         background: #FFFFFF !important;
         color: #000000 !important;
         box-sizing: border-box !important;
@@ -184,15 +200,28 @@ function ensureThermalPrintStyles() {
         page-break-inside: avoid !important;
         transform: none !important;
       }
+
+      #thermal-print-area * {
+        break-inside: avoid !important;
+        page-break-inside: avoid !important;
+      }
     }
   `;
   document.head.appendChild(styleEl);
 }
 
-function buildBlankLinesTailHtml(linesCount = 2) {
-  const safeCount = Math.max(1, Number(linesCount) || 1);
+/**
+ * 4 renglones en blanco al final + 5.ª línea con 20 puntitos centrados
+ */
+function buildBlankLinesTailHtml(linesCount = 4) {
+  const safeCount = Math.max(0, Number(linesCount) || 0);
   const rows = Array.from({ length: safeCount }, () => '<div>&#160;</div>').join('');
-  return `<div class="thermal-tail-feed" aria-hidden="true">${rows}</div>`;
+  return `
+    <div class="thermal-tail-feed" aria-hidden="true">
+      ${rows}
+      <div>....................</div>
+    </div>
+  `;
 }
 
 function escapeHtml(str) {
@@ -294,7 +323,7 @@ function buildOrderTicketBody(order, cfg) {
       <div>Garantía: ${escapeHtml(order.garantiaTexto || '30 días')}</div>
       <div>Presenta este ticket al recoger</div>
     </div>
-    ${buildBlankLinesTailHtml(2)}
+    ${buildBlankLinesTailHtml(4)}
   `;
 }
 
@@ -313,7 +342,7 @@ function buildQrStickerBody(order, cfg) {
       </div>
       <div id="ticket-qr-mount" style="display:inline-block;"></div>
     </div>
-    ${buildBlankLinesTailHtml(2)}
+    ${buildBlankLinesTailHtml(4)}
   `;
 }
 
@@ -354,7 +383,7 @@ function buildSaleTicketBody(sale, cfg) {
         </tr>
       </table>
     </div>
-    ${buildBlankLinesTailHtml(2)}
+    ${buildBlankLinesTailHtml(4)}
   `;
 }
 
@@ -386,7 +415,7 @@ function buildQuoteTicketBody(quote, cfg) {
         }
       </table>
     </div>
-    ${buildBlankLinesTailHtml(2)}
+    ${buildBlankLinesTailHtml(4)}
   `;
 }
 
@@ -470,7 +499,7 @@ export function openThermalTicketModal(type, data) {
 
   const printArea = root.querySelector('#thermal-print-area');
   const qrMount = root.querySelector('#ticket-qr-mount');
-  const getQrSize = (w) => (w === '80mm' ? 112 : 84);
+  const getQrSize = (w) => (w === '80mm' ? 116 : 87);
 
   if (qrMount && qrPayload) {
     renderQRCodeInto(qrMount, qrPayload, getQrSize(widthMode));

@@ -9,7 +9,7 @@ import { storageAdapter } from './storageAdapter.js';
 import { formatMXN } from './orderService.js';
 import { renderQRCodeInto } from './qrService.js';
 
-const PRINT_STYLE_ID = 'redone-thermal-print-style-v7';
+const PRINT_STYLE_ID = 'redone-thermal-print-style-v8';
 const PRINT_PAGE_STYLE_ID = 'redone-thermal-page-size';
 
 const DEFAULT_TEAR_FEED_MM = 14;
@@ -39,7 +39,7 @@ function applyPageSize(area, widthMode, feedMm) {
     el.id = PRINT_PAGE_STYLE_ID;
     document.head.appendChild(el);
   }
-  const paperW = widthMode === '80mm' ? 80 : 58;
+  const paperW = widthMode === '80mm' ? 72 : 48;
   const extraFeed = Number(feedMm) > 0 ? Number(feedMm) : DEFAULT_TEAR_FEED_MM;
   const heightMm = Math.ceil((area.scrollHeight * 25.4) / 96) + extraFeed;
   el.textContent = `@page { size: ${paperW}mm ${heightMm}mm; margin: 0; }`;
@@ -57,7 +57,8 @@ function ensureThermalPrintStyles() {
     'redone-thermal-print-style-v3',
     'redone-thermal-print-style-v4',
     'redone-thermal-print-style-v5',
-    'redone-thermal-print-style-v6'
+    'redone-thermal-print-style-v6',
+    'redone-thermal-print-style-v7'
   ].forEach((oldId) => {
     const oldEl = document.getElementById(oldId);
     if (oldEl) oldEl.remove();
@@ -78,15 +79,15 @@ function ensureThermalPrintStyles() {
       word-break: break-word;
     }
     .thermal-ticket-sheet.thermal-58mm {
-      width: 54mm;
-      max-width: 54mm;
+      width: 48mm;
+      max-width: 48mm;
       padding: 0.5mm 0.5mm 3mm 0.5mm;
       font-size: 14.5px;
       line-height: 1.32;
     }
     .thermal-ticket-sheet.thermal-80mm {
-      width: 76mm;
-      max-width: 76mm;
+      width: 72mm;
+      max-width: 72mm;
       padding: 1mm 1.5mm 4mm 1.5mm;
       font-size: 15.5px;
       line-height: 1.35;
@@ -195,8 +196,8 @@ function ensureThermalPrintStyles() {
 
       #thermal-print-area.thermal-58mm {
         position: static !important;
-        width: 54mm !important;
-        max-width: 54mm !important;
+        width: 48mm !important;
+        max-width: 48mm !important;
         height: auto !important;
         min-height: 0 !important;
         max-height: none !important;
@@ -218,8 +219,8 @@ function ensureThermalPrintStyles() {
 
       #thermal-print-area.thermal-80mm {
         position: static !important;
-        width: 76mm !important;
-        max-width: 76mm !important;
+        width: 72mm !important;
+        max-width: 72mm !important;
         height: auto !important;
         min-height: 0 !important;
         max-height: none !important;
@@ -530,7 +531,7 @@ export function openThermalTicketModal(type, data) {
 
   const printArea = root.querySelector('#thermal-print-area');
   const qrMount = root.querySelector('#ticket-qr-mount');
-  const getQrSize = (w) => (w === '80mm' ? 220 : 170);
+  const getQrSize = (w) => (w === '80mm' ? 200 : 150);
 
   if (qrMount && qrPayload) {
     renderQRCodeInto(qrMount, qrPayload, getQrSize(widthMode));

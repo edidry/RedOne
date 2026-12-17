@@ -3,22 +3,6 @@
  * REDONE V5.0 — CONTROL Y SEGUIMIENTO DE ÓRDENES DE TALLER (B2B AUTO-SUMA)
  * Archivo: js/modules/control/controlView.js
  * ============================================================================
- * - Listado agrupable y desplegable (acordeones) por Tienda Aliada / Sucursal,
- *   por Empleado o en Vista General, con grupos y tarjetas contraídos por
- *   defecto para mayor rapidez y orden visual.
- * - Sección de filtros de estado plegable para ahorrar espacio en pantalla.
- * - Destaca órdenes POR RECIBIR de tiendas aliadas y su estatus de ENTREGADAS
- *   para otras tiendas, con recepción rápida en taller sincronizada.
- * - Desplegable interno en cada orden para consultar todos los datos generales
- *   tomados en recepción y la fotografía del equipo con visor modal seguro.
- * - Modal buscador de inventario en "Editar Costos e Insumos": búsqueda en vivo
- *   por código, nombre o compatibilidad, clasificación automática (OLED /
- *   INCELL / Costos Extra), descuento de stock al guardar y devolución
- *   automática al quitar una pieza o eliminar la orden.
- * - Cálculo automático en vivo: Insumos/Piezas + Mano de Obra = Total a Cobrar.
- * - Etiqueta POR PAGAR / PAGADO para órdenes de Tiendas Aliadas con botón de
- *   liquidación individual directa a Corte de Caja.
- * - Moneda estricta: Pesos Mexicanos ($0.00 MXN).
  */
 
 import { registerRoute } from '../../core/router.js';
@@ -39,7 +23,7 @@ import { openQrScannerModal } from '../../services/qrService.js';
 import { releaseOrderInventoryStock } from '../recepcion/recepcionView.js';
 import { cloudSyncService } from '../../services/cloudSyncService.js';
 
-const CONTROL_STYLE_ID = 'redone-control-styles-v11';
+const CONTROL_STYLE_ID = 'redone-control-styles-v12';
 const QR_LOOKUP_STORAGE_KEY = 'redone_qr_lookup_folio';
 let activeEscapeHandler = null;
 
@@ -650,10 +634,12 @@ export async function renderControlView(container, session) {
     }
 
     const totalVal = Math.max(0, Number(totalInput?.value) || autoSum);
+    const margenLibrePreview = Math.round((totalVal - suppliesTotal) * 100) / 100;
 
     previewEl.innerHTML = `
       <span>Piezas: <strong class="font-mono" style="color:var(--text-primary);">${escapeHtml(formatMXN(suppliesTotal))}</strong></span>
       <span>Mano Obra: <strong class="font-mono theme-text">${escapeHtml(formatMXN(laborVal))}</strong></span>
+      <span>Margen Libre: <strong class="font-mono ${margenLibrePreview >= 0 ? 'text-emerald-500' : 'text-red-500'}">${escapeHtml(formatMXN(margenLibrePreview))}</strong></span>
       <span>Total a Cobrar: <strong class="font-mono text-emerald-500">${escapeHtml(formatMXN(totalVal))}</strong></span>
     `;
   };
@@ -865,7 +851,8 @@ export async function renderControlView(container, session) {
         ? 0
         : precioTotal
       : Math.max(0, precioTotal - (Number(ord.anticipo) || 0));
-    const margenRestante = precioTotal - costoRef - manoObra;
+    // La mano de obra es parte de la ganancia libre: se descuenta únicamente el costo de piezas/insumos
+    const margenRestante = precioTotal - costoRef;
 
     const isCardCollapsed = collapsedCards.has(ord.id);
     const isDetailsOpen = expandedDetailsIds.has(ord.id);
@@ -1274,6 +1261,7 @@ export async function renderControlView(container, session) {
                 <div id="edit-preview-${escapeHtml(ord.id)}" class="rounded-lg border p-2 text-[11px] flex flex-wrap justify-between gap-2" style="background:var(--bg-card);border-color:var(--border-subtle);">
                   <span>Piezas: <strong class="font-mono" style="color:var(--text-primary);">${escapeHtml(formatMXN(costoRef))}</strong></span>
                   <span>Mano Obra: <strong class="font-mono theme-text">${escapeHtml(formatMXN(manoObra))}</strong></span>
+                  <span>Margen Libre: <strong class="font-mono ${margenRestante >= 0 ? 'text-emerald-500' : 'text-red-500'}">${escapeHtml(formatMXN(margenRestante))}</strong></span>
                   <span>Total a Cobrar: <strong class="font-mono text-emerald-500">${escapeHtml(formatMXN(precioTotal))}</strong></span>
                 </div>
 

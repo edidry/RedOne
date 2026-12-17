@@ -3,38 +3,25 @@
  * REDONE V5.0 — ORQUESTADOR PRINCIPAL BLINDADO
  * Archivo: js/core/app.js
  * ============================================================================
- * - Inicializa storageAdapter y la sesión activa.
- * - Ejecuta sincronización inicial desde la nube (cloudSyncService.pullFromCloud)
- *   para traer datos remotos actualizados al arrancar.
- * - Carga los módulos de servicios y vistas mediante importación dinámica
- *   protegida (Promise.allSettled) para evitar pantalla negra si un módulo
- *   aún está en construcción.
- * - Aplica automáticamente el tema/color y la base visual asignados al rol,
- *   empleado o tienda aliada activa mediante
- *   storageAdapter.resolveThemeForSession(session).
- * - Integra acceso rápido al lector QR para localizar órdenes por folio/QR.
- * - Aísla la experiencia cuando entra una Tienda Aliada (TIENDA_ALIADA),
- *   ocultando la barra lateral y los menús del taller para dejar únicamente
- *   su portal de 3 pestañas (#aliados) y cierre de sesión.
- * - Marca limpia: RedOne (sin R1) · Moneda: $0.00 MXN.
  */
 
 import { storageAdapter, STORES } from '../services/storageAdapter.js';
 import { openQrScannerModal } from '../services/qrService.js';
 import { cloudSyncService } from '../services/cloudSyncService.js';
 import { getActiveSession, logoutSession, renderLoginGate } from './auth.js';
-import { isAdmin, isAllyStore, isCounterModeActive, toggleCounterMode } from './permissions.js';
+import {
+  isAdmin,
+  isAllyStore,
+  canToggleCounterMode,
+  isCounterModeActive,
+  toggleCounterMode
+} from './permissions.js';
 import { navigateTo, resolveCurrentRoute } from './router.js';
 
 let currentActiveSession = null;
 let hashListenerBound = false;
 let shellControlsBound = false;
 
-/**
- * Muestra una notificación flotante global en pantalla (sin inyectar HTML crudo)
- * @param {string} message
- * @param {'info'|'success'|'warning'|'error'} type
- */
 function showToast(message, type = 'info') {
   const container = document.getElementById('toast-container');
   if (!container) return;
@@ -69,9 +56,6 @@ function showToast(message, type = 'info') {
   }, 3200);
 }
 
-/**
- * Abre el lector QR y busca la orden o folio escaneado en RedOne
- */
 async function triggerQrScannerLookup() {
   if (currentActiveSession && isAllyStore(currentActiveSession.role)) {
     showToast('El lector de órdenes de taller no está disponible en Tienda Aliada.', 'warning');
@@ -127,9 +111,6 @@ async function triggerQrScannerLookup() {
   });
 }
 
-/**
- * Inserta el botón de Escanear QR en la barra superior móvil si aún no existe
- */
 function ensureMobileQrScanButton() {
   const actionsWrap = document.querySelector('.mobile-header-actions');
   if (!actionsWrap || document.getElementById('btn-open-qr-scanner-mobile')) return;
@@ -146,9 +127,6 @@ function ensureMobileQrScanButton() {
   actionsWrap.insertBefore(qrBtn, actionsWrap.firstChild);
 }
 
-/**
- * Carga de forma segura todos los servicios y módulos de vista registrados
- */
 async function loadSystemModulesSafely() {
   const modulePaths = [
     '../services/orderService.js',
@@ -176,10 +154,6 @@ async function loadSystemModulesSafely() {
   });
 }
 
-/**
- * Aplica los colores de marca (según rol, empleado o tienda aliada), base visual y etiquetas editables
- * @param {Object|null} sessionOverride
- */
 function applyWorkshopThemeAndLabels(sessionOverride = undefined) {
   if (sessionOverride !== undefined) {
     currentActiveSession = sessionOverride;
@@ -218,10 +192,9 @@ function applyWorkshopThemeAndLabels(sessionOverride = undefined) {
   }
 }
 
-/**
- * Actualiza visualmente el estado del botón de Privacidad Visual en Mostrador
- */
-function syncCounterModeButtonsUI() {
+function syncCounterModeButtonsUI(sessionOverride = undefined) {
+  const activeSession = sessionOverride !== undefined ? sessionOverride : currentActiveSession;
+  const canToggle = activeSession ? canToggleCounterMode(activeSession.role) : true;
   const active = isCounterModeActive();
 
   const desktopBtn = document.getElementById('btn-toggle-counter-mode');
@@ -230,6 +203,7 @@ function syncCounterModeButtonsUI() {
   const desktopPill = document.getElementById('counter-mode-pill');
 
   if (desktopBtn) {
+    desktopBtn.classList.toggle('hidden', !canToggle);
     desktopBtn.classList.toggle('is-counter-active', active);
     desktopBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
   }
@@ -239,7 +213,13 @@ function syncCounterModeButtonsUI() {
       : 'fa-solid fa-eye text-emerald-400';
   }
   if (desktopLabel) {
-    desktopLabel.textContent = active ? 'Modo Mostrador Activo' : 'Vista Admin Completa';
+    if (active) {
+      desktopLabel.textContent = 'Modo Mostrador Activo';
+    } else if (isAdmin(activeSession?.role)) {
+      desktopLabel.textContent = 'Vista Admin Completa';
+    } else {
+      desktopLabel.textContent = 'Costos Visibles';
+    }
   }
   if (desktopPill) {
     desktopPill.textContent = active ? 'ON' : 'OFF';
@@ -248,6 +228,7 @@ function syncCounterModeButtonsUI() {
   const mobileBtn = document.getElementById('btn-toggle-counter-mobile');
   const mobileIcon = document.getElementById('counter-mode-icon-mobile');
   if (mobileBtn) {
+    mobileBtn.classList.toggle('hidden', !canToggle);
     mobileBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
   }
   if (mobileIcon) {
@@ -257,12 +238,6 @@ function syncCounterModeButtonsUI() {
   }
 }
 
-/**
- * Ajusta el cascarón visual cuando la sesión pertenece a una Tienda Aliada:
- * oculta barras de navegación del taller y deja solo el portal aliado + salir.
- * @param {boolean} allyMode
- * @param {Object} session
- */
 function configureShellForAllyMode(allyMode, session) {
   const desktopSidebar = document.querySelector('.desktop-sidebar');
   const mobileHeader = document.querySelector('.mobile-header');
@@ -270,12 +245,16 @@ function configureShellForAllyMode(allyMode, session) {
   const mobileBottomNav = document.getElementById('mobile-bottom-nav');
   const mainColumn = document.querySelector('.main-column');
   const mobileQrBtn = document.getElementById('btn-open-qr-scanner-mobile');
+  const desktopCounterBtn = document.getElementById('btn-toggle-counter-mode');
+  const mobileCounterBtn = document.getElementById('btn-toggle-counter-mobile');
 
   if (allyMode) {
     if (desktopSidebar) desktopSidebar.style.setProperty('display', 'none', 'important');
     if (mobileSubnav) mobileSubnav.style.setProperty('display', 'none', 'important');
     if (mobileBottomNav) mobileBottomNav.style.setProperty('display', 'none', 'important');
     if (mobileQrBtn) mobileQrBtn.style.setProperty('display', 'none', 'important');
+    if (desktopCounterBtn) desktopCounterBtn.style.setProperty('display', 'none', 'important');
+    if (mobileCounterBtn) mobileCounterBtn.style.setProperty('display', 'none', 'important');
     if (mainColumn) {
       mainColumn.style.paddingLeft = '0';
       mainColumn.style.paddingBottom = '1.5rem';
@@ -292,6 +271,8 @@ function configureShellForAllyMode(allyMode, session) {
     if (mobileSubnav) mobileSubnav.style.display = '';
     if (mobileBottomNav) mobileBottomNav.style.display = '';
     if (mobileQrBtn) mobileQrBtn.style.display = '';
+    if (desktopCounterBtn) desktopCounterBtn.style.display = '';
+    if (mobileCounterBtn) mobileCounterBtn.style.display = '';
     if (mainColumn) {
       mainColumn.style.paddingLeft = '';
       mainColumn.style.paddingBottom = '';
@@ -302,9 +283,6 @@ function configureShellForAllyMode(allyMode, session) {
   }
 }
 
-/**
- * Oculta la pantalla de arranque y marca el boot como completado
- */
 function finishBootScreen() {
   window.__REDONE_BOOT_COMPLETE__ = true;
   const bootScreen = document.getElementById('boot-loading-screen');
@@ -313,10 +291,6 @@ function finishBootScreen() {
   }
 }
 
-/**
- * Arranca la interfaz principal una vez validada la sesión del usuario
- * @param {Object} session
- */
 async function mountAuthenticatedShell(session) {
   currentActiveSession = session;
 
@@ -329,10 +303,10 @@ async function mountAuthenticatedShell(session) {
 
   ensureMobileQrScanButton();
   applyWorkshopThemeAndLabels(session);
-  syncCounterModeButtonsUI();
 
   const allyMode = isAllyStore(session.role);
   configureShellForAllyMode(allyMode, session);
+  syncCounterModeButtonsUI(session);
 
   const userNameEl = document.getElementById('sidebar-user-name');
   const userRoleEl = document.getElementById('sidebar-user-role');
@@ -344,7 +318,6 @@ async function mountAuthenticatedShell(session) {
     mobileBadgeEl.textContent = `${session.name || 'Staff'} · ${session.role || ''}`;
   }
 
-  // Ocultar secciones administrativas si el usuario no es ADMIN
   const adminAllowed = isAdmin(session.role);
   document.querySelectorAll('[data-admin-only="true"]').forEach((el) => {
     el.classList.toggle('hidden', !adminAllowed);
@@ -366,6 +339,7 @@ async function mountAuthenticatedShell(session) {
     if (!viewContainer) return;
 
     applyWorkshopThemeAndLabels(currentActiveSession);
+    syncCounterModeButtonsUI(currentActiveSession);
 
     try {
       await navigateTo(routeName, viewContainer, currentActiveSession);
@@ -384,14 +358,14 @@ async function mountAuthenticatedShell(session) {
   if (!shellControlsBound) {
     shellControlsBound = true;
 
-    // Alternar Privacidad Visual en Mostrador y re-renderizar vista actual
     const handleCounterToggle = async () => {
+      if (!currentActiveSession || !canToggleCounterMode(currentActiveSession.role)) return;
       const isNowCounter = toggleCounterMode();
-      syncCounterModeButtonsUI();
+      syncCounterModeButtonsUI(currentActiveSession);
       showToast(
         isNowCounter
-          ? 'Modo Mostrador activado: costos internos ocultos en pantalla.'
-          : 'Vista Admin restaurada: costos y utilidades visibles.',
+          ? 'Modo Mostrador activado: información financiera oculta frente al cliente.'
+          : 'Información financiera visible: costos y cálculos habilitados.',
         isNowCounter ? 'warning' : 'info'
       );
       await renderCurrentHashRoute();
@@ -400,7 +374,6 @@ async function mountAuthenticatedShell(session) {
     document.getElementById('btn-toggle-counter-mode')?.addEventListener('click', handleCounterToggle);
     document.getElementById('btn-toggle-counter-mobile')?.addEventListener('click', handleCounterToggle);
 
-    // Cierre de sesión
     const handleLogout = () => {
       currentActiveSession = null;
       logoutSession();
@@ -429,9 +402,6 @@ async function mountAuthenticatedShell(session) {
   }
 }
 
-/**
- * Inicialización global de RedOne
- */
 async function bootstrapRedOne() {
   window.RedOne = {
     toast: showToast,

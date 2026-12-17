@@ -37,6 +37,15 @@ export function isTechnician(role) {
 }
 
 /**
+ * Verifica si el rol corresponde a Mostrador
+ * @param {string} role
+ * @returns {boolean}
+ */
+export function isCounter(role) {
+  return String(role || '').trim().toUpperCase() === ROLES.MOSTRADOR;
+}
+
+/**
  * Verifica si el rol corresponde a una Tienda Aliada
  * @param {string} role
  * @returns {boolean}
@@ -46,12 +55,26 @@ export function isAllyStore(role) {
 }
 
 /**
+ * Verifica si el rol puede usar el interruptor de privacidad ("Modo Mostrador")
+ * @param {string} role
+ * @returns {boolean}
+ */
+export function canToggleCounterMode(role) {
+  const cleanRole = String(role || '').trim().toUpperCase();
+  return (
+    cleanRole === ROLES.ADMIN ||
+    cleanRole === ROLES.TECNICO ||
+    cleanRole === ROLES.MOSTRADOR
+  );
+}
+
+/**
  * Obtiene si la privacidad visual de Modo Mostrador está activa
  * @returns {boolean}
  */
 export function isCounterModeActive() {
   try {
-    return sessionStorage.getItem(COUNTER_MODE_KEY) === 'true';
+    return localStorage.getItem(COUNTER_MODE_KEY) === 'true';
   } catch {
     return false;
   }
@@ -65,9 +88,9 @@ export function isCounterModeActive() {
 export function setCounterModeActive(active) {
   const nextVal = Boolean(active);
   try {
-    sessionStorage.setItem(COUNTER_MODE_KEY, nextVal ? 'true' : 'false');
+    localStorage.setItem(COUNTER_MODE_KEY, nextVal ? 'true' : 'false');
   } catch {
-    // Ignorar si sessionStorage no está disponible
+    // Ignorar si localStorage no está disponible
   }
   return nextVal;
 }
@@ -83,11 +106,13 @@ export function toggleCounterMode() {
 /**
  * Determina si en la interfaz actual se deben mostrar costos internos
  * (costo de refacción, fondo de garantía, inversión de almacén y utilidad).
+ * Permite a ADMIN, TECNICO y MOSTRADOR ver/capturar información financiera
+ * cuando el Modo Mostrador está desactivado, y la oculta para todos cuando está activo.
  * @param {string} role
  * @returns {boolean}
  */
 export function canViewInternalCosts(role) {
-  if (!isAdmin(role)) return false;
+  if (!canToggleCounterMode(role)) return false;
   if (isCounterModeActive()) return false;
   return true;
 }
@@ -118,7 +143,9 @@ export default {
   ROLES,
   isAdmin,
   isTechnician,
+  isCounter,
   isAllyStore,
+  canToggleCounterMode,
   isCounterModeActive,
   setCounterModeActive,
   toggleCounterMode,
